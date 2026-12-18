@@ -163,6 +163,9 @@ export interface LockupConfig {
   symbolScale: number;
   gap: number;
   align: 'start' | 'center' | 'end';
+  /** Free drag / arrow-key offset for the symbol relative to auto placement */
+  symbolOffsetX?: number;
+  symbolOffsetY?: number;
   /** Free drag offset for the entire typography block relative to auto placement */
   textOffsetX: number;
   textOffsetY: number;

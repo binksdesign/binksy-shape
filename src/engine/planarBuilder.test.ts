@@ -6,7 +6,13 @@ import {
   GRID_PRESETS,
   primitivesToCurves,
 } from './grids';
-import { buildPlanarGraph, buildUnifiedShapePath, hitTestFace } from './planarBuilder';
+import {
+  buildPlanarGraph,
+  buildUnifiedShapePath,
+  hitTestFace,
+  mergeFacesSeamless,
+  paintFacesPerCell,
+} from './planarBuilder';
 
 describe('BINKSY SHAPE - Grids & Planar Shape Builder Engine', () => {
   it('generates valid planar regions across all 50 presets from all 11 families', () => {
@@ -136,5 +142,45 @@ describe('BINKSY SHAPE - Grids & Planar Shape Builder Engine', () => {
       const graph = buildPlanarGraph(generateGridCurves(cfg));
       expect(graph.faces.length, `emblem ${id}`).toBeGreaterThanOrEqual(8);
     }
+  });
+
+  it('paints individual grid cells without recoloring the whole merged block, while coalescing same-color neighbors', () => {
+    const cfg = createGridConfig('sq-pure-4');
+    const graph = buildPlanarGraph(generateGridCurves(cfg));
+    const c1 = hitTestFace(graph, { x: 215, y: 215 })!;
+    const c2 = hitTestFace(graph, { x: 405, y: 215 })!;
+    const c3 = hitTestFace(graph, { x: 595, y: 215 })!;
+    const c4 = hitTestFace(graph, { x: 785, y: 215 })!;
+
+    let seq = 0;
+    const nextId = () => `s-${++seq}`;
+
+    // Build a 3-cell merged orange block [c1, c2, c3]
+    let shapes = mergeFacesSeamless([], graph, [c1.key, c2.key, c3.key], '#EA581D', nextId);
+    expect(shapes.length).toBe(1);
+    expect(shapes[0].faceKeys.length).toBe(3);
+
+    // Paint ONLY the middle cell c2 black -> must split orange into [c1] and [c3] and create black [c2]
+    shapes = paintFacesPerCell(shapes, graph, [c2.key], '#141518', nextId);
+    const orangeKeys = shapes.filter((s) => s.fill === '#EA581D').flatMap((s) => s.faceKeys);
+    const blackKeys = shapes.filter((s) => s.fill === '#141518').flatMap((s) => s.faceKeys);
+    expect(orangeKeys.sort()).toEqual([c1.key, c3.key].sort());
+    expect(blackKeys).toEqual([c2.key]);
+    // Disconnected orange cells c1 and c3 became 2 clean separate shapes
+    expect(shapes.filter((s) => s.fill === '#EA581D').length).toBe(2);
+
+    // Paint neighboring cell c3 black as well -> c2 and c3 coalesce seamlessly into 1 black shape
+    shapes = paintFacesPerCell(shapes, graph, [c3.key], '#141518', nextId);
+    const blackShapes = shapes.filter((s) => s.fill === '#141518');
+    expect(blackShapes.length).toBe(1);
+    expect(blackShapes[0].faceKeys.sort()).toEqual([c2.key, c3.key].sort());
+
+    // Paint an empty cell c4 in blue -> only c4 gets blue, existing shapes stay intact
+    shapes = paintFacesPerCell(shapes, graph, [c4.key], '#2563EB', nextId);
+    expect(shapes.filter((s) => s.fill === '#2563EB').flatMap((s) => s.faceKeys)).toEqual([c4.key]);
+    expect(shapes.filter((s) => s.fill === '#EA581D').flatMap((s) => s.faceKeys)).toEqual([c1.key]);
+    expect(shapes.filter((s) => s.fill === '#141518').flatMap((s) => s.faceKeys).sort()).toEqual(
+      [c2.key, c3.key].sort(),
+    );
   });
 });

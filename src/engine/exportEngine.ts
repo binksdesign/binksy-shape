@@ -273,6 +273,8 @@ export function computeLockupLayout(
     align = 'center';
   }
 
+  const finalSymbolX = symbolX + (lockup.symbolOffsetX ?? 0);
+  const finalSymbolY = symbolY + (lockup.symbolOffsetY ?? 0);
   const finalTextX = textAnchorX + lockup.textOffsetX;
   const finalNameY = nameY + lockup.textOffsetY;
   const lastNameLineY = finalNameY + Math.max(0, nameLines.length - 1) * nameLineHeight;
@@ -284,8 +286,8 @@ export function computeLockupLayout(
   return {
     frameW,
     frameH,
-    symbolX: roundN(symbolX),
-    symbolY: roundN(symbolY),
+    symbolX: roundN(finalSymbolX),
+    symbolY: roundN(finalSymbolY),
     symbolSize: roundN(symbolSize),
     textAnchorX: roundN(finalTextX),
     nameY: roundN(finalNameY),
@@ -374,6 +376,8 @@ export function resolveExportPackVariants(project: ProjectDocument): LockupVaria
               ...JSON.parse(JSON.stringify(base)),
               placement: 'bottom' as const,
               ratioPreset: '1:1' as const,
+              symbolOffsetX: 0,
+              symbolOffsetY: 0,
               textOffsetX: 0,
               textOffsetY: 0,
               baselineOffsetX: 0,
@@ -390,6 +394,8 @@ export function resolveExportPackVariants(project: ProjectDocument): LockupVaria
               ...JSON.parse(JSON.stringify(base)),
               placement: 'right' as const,
               ratioPreset: '16:9' as const,
+              symbolOffsetX: 0,
+              symbolOffsetY: 0,
               textOffsetX: 0,
               textOffsetY: 0,
               baselineOffsetX: 0,

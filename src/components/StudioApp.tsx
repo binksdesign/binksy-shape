@@ -5,6 +5,7 @@ import {
   ArrowsClockwise,
   BookmarkSimple,
   CaretDown,
+  Check,
   Circle,
   Copy,
   Cube,
@@ -20,7 +21,9 @@ import {
   Image as ImageIcon,
   LineSegment,
   MagnifyingGlass,
+  Package,
   PaintBucket,
+  PencilSimple,
   Plus,
   Polygon,
   Rectangle,
@@ -29,6 +32,7 @@ import {
   SidebarSimple,
   Trash,
   UploadSimple,
+  X,
 } from '@phosphor-icons/react';
 import type {
   CustomGridPreset,
@@ -65,7 +69,12 @@ import {
   isPerspectiveActive,
   PERSPECTIVE_PRESETS,
 } from '@/engine/perspective';
-import { buildPlanarGraph, curveToSvgPath } from '@/engine/planarBuilder';
+import {
+  buildPlanarGraph,
+  curveToSvgPath,
+  mergeFacesSeamless,
+  paintFacesPerCell,
+} from '@/engine/planarBuilder';
 import { buildMiniatureSvg, LOCKUP_RATIO_PRESETS } from '@/engine/exportEngine';
 import {
   CURATED_GOOGLE_FONTS,
@@ -86,7 +95,7 @@ import { BrandMark } from './BrandMark';
 import { CalmSwitch } from './CalmSwitch';
 import { Tooltip } from './Tooltip';
 import { SymbolCanvas } from './SymbolCanvas';
-import { LockupCanvas } from './LockupCanvas';
+import { LockupCanvas, type LockupSelectableTarget } from './LockupCanvas';
 import { MicroPreview } from './MicroPreview';
 import { ProjectsModal } from './ProjectsModal';
 import { ExportModal } from './ExportModal';
@@ -202,6 +211,11 @@ export function StudioApp({
   const [exportInitialTarget, setExportInitialTarget] = useState<ExportTarget | null>(null);
   const [customGridName, setCustomGridName] = useState('');
 
+  const [lockupSnapEnabled, setLockupSnapEnabled] = useState(true);
+  const [selectedLockupTarget, setSelectedLockupTarget] = useState<LockupSelectableTarget | null>(null);
+  const [editingVariantId, setEditingVariantId] = useState<string | null>(null);
+  const [editingVariantName, setEditingVariantName] = useState('');
+
   const [undoStack, setUndoStack] = useState<ProjectDocument[]>([]);
   const [redoStack, setRedoStack] = useState<ProjectDocument[]>([]);
 
@@ -226,7 +240,46 @@ export function StudioApp({
     setSelectedFamily(activeProject.grid.family);
     setUndoStack([]);
     setRedoStack([]);
+    setSelectedLockupTarget(null);
+    setEditingVariantId(null);
   }, [activeProject.id]);
+
+  useEffect(() => {
+    setFamilyMenuOpen(false);
+    setDrawMenuOpen(false);
+    setPrefsOpen(false);
+    setVariantsOpen(false);
+  }, [stage, inspectorTab]);
+
+  // Auto-store Variant 1 when entering Lockup mode so every adjustment is visibly stored in a variant
+  useEffect(() => {
+    if (stage !== 'lockup') return;
+    const existing = activeProject.lockupVariants ?? [];
+    if (existing.length === 0) {
+      const placeLabel = t.studio.lockup.placements[activeProject.lockup.placement];
+      const first: LockupVariant = {
+        id: makeId('lvar'),
+        name: `V1 · ${placeLabel}`,
+        createdAt: new Date().toISOString(),
+        config: JSON.parse(JSON.stringify(activeProject.lockup)),
+      };
+      onUpdateProject({
+        ...activeProject,
+        lockupVariants: [first],
+        activeLockupVariantId: first.id,
+        updatedAt: new Date().toISOString(),
+      });
+    } else if (
+      !activeProject.activeLockupVariantId ||
+      !existing.some((v) => v.id === activeProject.activeLockupVariantId)
+    ) {
+      onUpdateProject({
+        ...activeProject,
+        activeLockupVariantId: existing[0].id,
+        updatedAt: new Date().toISOString(),
+      });
+    }
+  }, [stage, activeProject, onUpdateProject, t.studio.lockup.placements]);
 
   useEffect(() => {
     if (customGridSignal > 0) {
@@ -332,6 +385,8 @@ export function StudioApp({
     if (nextTool === 'perspective') {
       setInspectorTab('perspective');
       setInspectorOpen(true);
+    } else if (nextTool === 'livePaint') {
+      setInspectorTab('shape');
     }
   }, []);
 
@@ -388,34 +443,14 @@ export function StudioApp({
   const handleMergeFaces = useCallback(
     (faceKeys: string[]) => {
       if (faceKeys.length === 0) return;
-      const incoming = new Set(faceKeys);
       arcadeSynth.playMerge();
 
-      commitChange((prev) => {
-        const untouched: ProjectDocument['shapes'] = [];
-        const mergedKeySet = new Set<string>(incoming);
-
-        for (const s of prev.shapes) {
-          const overlaps = s.faceKeys.some((k) => incoming.has(k));
-          if (overlaps) {
-            for (const k of s.faceKeys) mergedKeySet.add(k);
-          } else {
-            untouched.push(s);
-          }
-        }
-
-        untouched.push({
-          id: makeId('shape'),
-          faceKeys: Array.from(mergedKeySet),
-          fill: prev.activeColor,
-          opacity: 1,
-          cornerRadius: 0,
-        });
-
-        return { ...prev, shapes: untouched };
-      });
+      commitChange((prev) => ({
+        ...prev,
+        shapes: mergeFacesSeamless(prev.shapes, graph, faceKeys, prev.activeColor, () => makeId('shape')),
+      }));
     },
-    [commitChange],
+    [commitChange, graph],
   );
 
   const handleSubtractFaces = useCallback(
@@ -437,32 +472,16 @@ export function StudioApp({
     [commitChange],
   );
 
-  const handlePaintFace = useCallback(
-    (faceKey: string) => {
+  const handlePaintFaces = useCallback(
+    (faceKeys: string[]) => {
+      if (faceKeys.length === 0) return;
       arcadeSynth.playPaint();
-      commitChange((prev) => {
-        const existingIdx = prev.shapes.findIndex((s) => s.faceKeys.includes(faceKey));
-        if (existingIdx >= 0) {
-          const next = [...prev.shapes];
-          next[existingIdx] = { ...next[existingIdx], fill: prev.activeColor };
-          return { ...prev, shapes: next };
-        }
-        return {
-          ...prev,
-          shapes: [
-            ...prev.shapes,
-            {
-              id: makeId('shape'),
-              faceKeys: [faceKey],
-              fill: prev.activeColor,
-              opacity: 1,
-              cornerRadius: 0,
-            },
-          ],
-        };
-      });
+      commitChange((prev) => ({
+        ...prev,
+        shapes: paintFacesPerCell(prev.shapes, graph, faceKeys, prev.activeColor, () => makeId('shape')),
+      }));
     },
-    [commitChange],
+    [commitChange, graph],
   );
 
   const handleAddPrimitive = useCallback(
@@ -654,9 +673,21 @@ export function StudioApp({
           const activeId = prev.activeLockupVariantId;
           const nextVariants =
             activeId && Array.isArray(prev.lockupVariants)
-              ? prev.lockupVariants.map((v) =>
-                  v.id === activeId ? { ...v, config: JSON.parse(JSON.stringify(nextLockup)) } : v,
-                )
+              ? prev.lockupVariants.map((v) => {
+                  if (v.id !== activeId) return v;
+                  let nextName = v.name;
+                  if (patch.placement && patch.placement !== prev.lockup.placement) {
+                    const autoMatch = /^V(\d+)\s*·\s*.+$/.exec(v.name);
+                    if (autoMatch) {
+                      nextName = `V${autoMatch[1]} · ${t.studio.lockup.placements[nextLockup.placement]}`;
+                    }
+                  }
+                  return {
+                    ...v,
+                    name: nextName,
+                    config: JSON.parse(JSON.stringify(nextLockup)),
+                  };
+                })
               : prev.lockupVariants;
           return {
             ...prev,
@@ -667,7 +698,7 @@ export function StudioApp({
         false,
       );
     },
-    [commitChange],
+    [commitChange, t.studio.lockup.placements],
   );
 
   const lockupVariants = activeProject.lockupVariants ?? [];
@@ -676,13 +707,15 @@ export function StudioApp({
     arcadeSynth.playDuplicate();
     const cur = activeProject.lockup;
     const placeLabel = t.studio.lockup.placements[cur.placement];
-    const autoName = `${placeLabel} · ${cur.ratioPreset}`;
+    const nextNum = (activeProject.lockupVariants?.length ?? 0) + 1;
+    const autoName = `V${nextNum} · ${placeLabel}`;
     const entry: LockupVariant = {
       id: makeId('lvar'),
       name: autoName,
       createdAt: new Date().toISOString(),
       config: JSON.parse(JSON.stringify(cur)),
     };
+    setEditingVariantId(null);
     commitChange(
       (prev) => ({
         ...prev,
@@ -691,7 +724,25 @@ export function StudioApp({
       }),
       false,
     );
-  }, [activeProject.lockup, commitChange, t.studio.lockup.placements]);
+  }, [activeProject.lockup, activeProject.lockupVariants, commitChange, t.studio.lockup.placements]);
+
+  const handleRenameLockupVariant = useCallback(
+    (variantId: string, nextName: string) => {
+      const cleaned = nextName.trim();
+      setEditingVariantId(null);
+      if (!cleaned) return;
+      commitChange(
+        (prev) => ({
+          ...prev,
+          lockupVariants: (prev.lockupVariants ?? []).map((v) =>
+            v.id === variantId ? { ...v, name: cleaned } : v,
+          ),
+        }),
+        false,
+      );
+    },
+    [commitChange],
+  );
 
   const handleGenerateLockupKit = useCallback(() => {
     arcadeSynth.playMerge();
@@ -704,6 +755,8 @@ export function StudioApp({
           placement: 'right',
           ratioPreset: '16:9',
           showBaseline: base.showBaseline,
+          symbolOffsetX: 0,
+          symbolOffsetY: 0,
           textOffsetX: 0,
           textOffsetY: 0,
           baselineOffsetX: 0,
@@ -716,6 +769,8 @@ export function StudioApp({
           placement: 'bottom',
           ratioPreset: '1:1',
           showBaseline: base.showBaseline,
+          symbolOffsetX: 0,
+          symbolOffsetY: 0,
           textOffsetX: 0,
           textOffsetY: 0,
           baselineOffsetX: 0,
@@ -728,6 +783,8 @@ export function StudioApp({
           placement: 'right',
           ratioPreset: '3:2',
           showBaseline: false,
+          symbolOffsetX: 0,
+          symbolOffsetY: 0,
           textOffsetX: 0,
           textOffsetY: 0,
           baselineOffsetX: 0,
@@ -740,6 +797,8 @@ export function StudioApp({
           placement: 'top',
           ratioPreset: '4:3',
           showBaseline: base.showBaseline,
+          symbolOffsetX: 0,
+          symbolOffsetY: 0,
           textOffsetX: 0,
           textOffsetY: 0,
           baselineOffsetX: 0,
@@ -817,14 +876,17 @@ export function StudioApp({
   const handleDeleteLockupVariant = useCallback(
     (variantId: string) => {
       arcadeSynth.playSubtract();
+      setEditingVariantId((cur) => (cur === variantId ? null : cur));
       commitChange(
         (prev) => {
           const filtered = (prev.lockupVariants ?? []).filter((v) => v.id !== variantId);
+          const wasActive = prev.activeLockupVariantId === variantId;
+          const nextActive = wasActive ? (filtered[0] ?? null) : null;
           return {
             ...prev,
+            lockup: nextActive ? JSON.parse(JSON.stringify(nextActive.config)) : prev.lockup,
             lockupVariants: filtered,
-            activeLockupVariantId:
-              prev.activeLockupVariantId === variantId ? (filtered[0]?.id ?? null) : prev.activeLockupVariantId,
+            activeLockupVariantId: wasActive ? (nextActive?.id ?? null) : prev.activeLockupVariantId,
           };
         },
         false,
@@ -1069,7 +1131,7 @@ export function StudioApp({
             inspectorOpen={inspectorOpen}
             onMergeFaces={handleMergeFaces}
             onSubtractFaces={handleSubtractFaces}
-            onPaintFace={handlePaintFace}
+            onPaintFaces={handlePaintFaces}
             onAddPrimitive={handleAddPrimitive}
             onUpdatePerspective={handleUpdatePerspective}
             onSelectPerspectiveTool={() => selectTool('perspective')}
@@ -1080,6 +1142,14 @@ export function StudioApp({
             graph={graph}
             language={language}
             inspectorOpen={inspectorOpen}
+            snapEnabled={lockupSnapEnabled}
+            onToggleSnap={() => setLockupSnapEnabled((s) => !s)}
+            selectedTarget={selectedLockupTarget}
+            onSelectTarget={(next) => {
+              setSelectedLockupTarget(next);
+              if (next === 'brand') setFontTarget('brandName');
+              else if (next === 'baseline') setFontTarget('baseline');
+            }}
             onUpdateLockup={handleUpdateLockup}
           />
         )}
@@ -1099,7 +1169,7 @@ export function StudioApp({
               aria-label={t.nav.backHome}
               className="btn-soft w-9 h-9 rounded-full surface-card flex items-center justify-center cursor-pointer hover:bg-[var(--surface-hover)] shrink-0"
             >
-              <BrandMark className="w-[18px] h-[18px] text-[var(--ink)]" />
+              <BrandMark className="w-5 h-5" />
             </button>
           </Tooltip>
 
@@ -1334,13 +1404,18 @@ export function StudioApp({
               type="button"
               onClick={() => selectTool('livePaint')}
               aria-label={t.studio.tools.livePaint}
-              className={`btn-soft w-10 h-10 rounded-full flex items-center justify-center cursor-pointer ${
+              className={`btn-soft relative w-10 h-10 rounded-full flex items-center justify-center cursor-pointer ${
                 tool === 'livePaint'
                   ? 'bg-[var(--ink)] text-[var(--surface)]'
                   : 'text-[var(--ink-muted)] hover:text-[var(--ink)] hover:bg-[var(--surface-subtle)]'
               }`}
             >
               <PaintBucket size={18} weight={tool === 'livePaint' ? 'fill' : 'regular'} />
+              <span
+                aria-hidden="true"
+                className="absolute bottom-1.5 right-1.5 w-2.5 h-2.5 rounded-full ring-2 ring-[var(--surface)]"
+                style={{ backgroundColor: activeProject.activeColor }}
+              />
             </button>
           </Tooltip>
 
@@ -1456,7 +1531,8 @@ export function StudioApp({
         </aside>
       )}
 
-      {/* BOTTOM-LEFT QUIET VARIANTES PILL + FLOATING POPOVER TRAY (Symbol snapshots OR Lockup variants) */}
+      {/* BOTTOM-LEFT QUIET VARIANTES PILL (Symbol snapshots always; Lockup variants when right inspector is collapsed) */}
+      {(stage === 'symbol' || !inspectorOpen) && (
       <div className="fixed bottom-5 left-4 sm:left-5 z-40">
         {variantsOpen && (
           <div className="mb-2.5 w-[320px] sm:w-[372px] rounded-[24px] surface-float p-3.5 space-y-3">
@@ -1672,6 +1748,7 @@ export function StudioApp({
           )}
         </button>
       </div>
+      )}
 
       {/* FLOATING RIGHT COLLAPSIBLE INSPECTOR CARD (zero border, generous whitespace) */}
       {inspectorOpen && (
@@ -2347,9 +2424,183 @@ export function StudioApp({
               </div>
             </>
           ) : (
-            /* ================= MODE 2: LOCKUP & GOOGLE FONTS (Clean 2-tab split) ================= */
+            /* ================= MODE 2: LOCKUP & GOOGLE FONTS (Right-sidebar Variants + Clean 2-tab split) ================= */
             <>
-              <div className="p-3 pb-2 shrink-0">
+              {/* Pinned Lockup Variants Bar right inside the right sidebar */}
+              <div className="px-3.5 pt-3.5 pb-2.5 shrink-0 border-b border-[var(--hairline)] space-y-2">
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-1.5 min-w-0">
+                    <span className="text-[12px] font-medium text-[var(--ink)] shrink-0">
+                      {t.studio.snapshots.title}
+                    </span>
+                    <span className="num-tabular text-[10.5px] px-1.5 py-0.5 rounded-full bg-[var(--surface-subtle)] text-[var(--ink-muted)] leading-none shrink-0">
+                      {lockupVariants.length}
+                    </span>
+                    <span className="inline-flex items-center gap-1 text-[10px] text-[var(--ink-muted)] truncate">
+                      <span className="w-1.5 h-1.5 rounded-full bg-[var(--accent)] shrink-0" />
+                      {t.studio.lockup.variantStored}
+                    </span>
+                  </div>
+
+                  <div className="flex items-center gap-1 shrink-0">
+                    <Tooltip label={t.studio.lockup.generateKit} placement="bottom">
+                      <button
+                        type="button"
+                        onClick={handleGenerateLockupKit}
+                        className="btn-soft h-6 px-2 rounded-full bg-[var(--surface-subtle)] hover:bg-[var(--surface-hover)] text-[10.5px] font-medium text-[var(--ink-muted)] hover:text-[var(--ink)] cursor-pointer"
+                      >
+                        Kit 4
+                      </button>
+                    </Tooltip>
+
+                    <Tooltip label={t.studio.lockup.exportAllVariants} placement="bottom">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          arcadeSynth.playClick();
+                          setExportInitialTarget('lockupPack');
+                          setExportOpen(true);
+                        }}
+                        aria-label={t.studio.lockup.exportAllVariants}
+                        className="btn-soft w-6 h-6 rounded-full bg-[var(--surface-subtle)] hover:bg-[var(--surface-hover)] text-[var(--ink-muted)] hover:text-[var(--accent)] flex items-center justify-center cursor-pointer"
+                      >
+                        <Package size={13} weight="regular" />
+                      </button>
+                    </Tooltip>
+
+                    <Tooltip label={t.studio.lockup.addVariant} placement="bottom">
+                      <button
+                        type="button"
+                        onClick={handleAddLockupVariant}
+                        aria-label={t.studio.lockup.addVariant}
+                        data-testid="add-lockup-variant-btn"
+                        className="btn-soft w-6 h-6 rounded-full bg-[var(--ink)] text-[var(--surface)] hover:opacity-90 flex items-center justify-center cursor-pointer"
+                      >
+                        <Plus size={13} weight="bold" />
+                      </button>
+                    </Tooltip>
+                  </div>
+                </div>
+
+                {/* Stored variant chips: click to switch, double-click/pencil to rename, × to remove */}
+                <div className="flex flex-wrap gap-1.5 max-h-[96px] overflow-y-auto pr-0.5">
+                  {lockupVariants.map((variant) => {
+                    const isActive = activeProject.activeLockupVariantId === variant.id;
+                    const isEditing = editingVariantId === variant.id;
+
+                    if (isEditing) {
+                      return (
+                        <form
+                          key={variant.id}
+                          onSubmit={(e) => {
+                            e.preventDefault();
+                            handleRenameLockupVariant(variant.id, editingVariantName);
+                          }}
+                          className="inline-flex items-center gap-1 h-7 pl-2.5 pr-1 rounded-full bg-[var(--surface-subtle)] ring-1 ring-[var(--ink)]/25"
+                        >
+                          <input
+                            type="text"
+                            autoFocus
+                            value={editingVariantName}
+                            onChange={(e) => setEditingVariantName(e.target.value)}
+                            onBlur={() => handleRenameLockupVariant(variant.id, editingVariantName)}
+                            onKeyDown={(e) => {
+                              if (e.key === 'Escape') {
+                                e.stopPropagation();
+                                setEditingVariantId(null);
+                              }
+                            }}
+                            className="w-[108px] bg-transparent text-[11.5px] font-medium text-[var(--ink)] focus:outline-none"
+                          />
+                          <button
+                            type="submit"
+                            aria-label="OK"
+                            className="w-5 h-5 rounded-full bg-[var(--ink)] text-[var(--surface)] flex items-center justify-center cursor-pointer"
+                          >
+                            <Check size={10} weight="bold" />
+                          </button>
+                        </form>
+                      );
+                    }
+
+                    return (
+                      <div
+                        key={variant.id}
+                        data-variant-id={variant.id}
+                        data-variant-active={isActive ? 'true' : 'false'}
+                        className={`group inline-flex items-center gap-1 h-7 pl-2.5 pr-1.5 rounded-full text-[11.5px] transition-colors max-w-full ${
+                          isActive
+                            ? 'bg-[var(--ink)] text-[var(--surface)] font-medium shadow-xs'
+                            : 'bg-[var(--surface-subtle)] text-[var(--ink)] hover:bg-[var(--surface-hover)]'
+                        }`}
+                      >
+                        <button
+                          type="button"
+                          onClick={() => handleSelectLockupVariant(variant.id)}
+                          onDoubleClick={() => {
+                            setEditingVariantId(variant.id);
+                            setEditingVariantName(variant.name);
+                          }}
+                          className="inline-flex items-center gap-1.5 min-w-0 cursor-pointer"
+                        >
+                          <span
+                            className={`w-1.5 h-1.5 rounded-full shrink-0 ${
+                              isActive ? 'bg-[var(--accent)]' : 'bg-[var(--ink-muted)]/40'
+                            }`}
+                          />
+                          <span className="truncate max-w-[120px]">{variant.name}</span>
+                          <span
+                            className={`num-tabular text-[9.5px] shrink-0 ${
+                              isActive ? 'text-[var(--surface)]/65' : 'text-[var(--ink-muted)]'
+                            }`}
+                          >
+                            {variant.config.ratioPreset}
+                          </span>
+                        </button>
+
+                        {isActive && (
+                          <Tooltip label={t.studio.lockup.renameVariant} placement="top">
+                            <button
+                              type="button"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                setEditingVariantId(variant.id);
+                                setEditingVariantName(variant.name);
+                              }}
+                              aria-label={t.studio.lockup.renameVariant}
+                              className="w-4 h-4 rounded-full flex items-center justify-center text-[var(--surface)]/70 hover:text-[var(--surface)] hover:bg-white/15 cursor-pointer shrink-0"
+                            >
+                              <PencilSimple size={10} weight="regular" />
+                            </button>
+                          </Tooltip>
+                        )}
+
+                        {lockupVariants.length > 1 && (
+                          <Tooltip label={t.studio.snapshots.delete} placement="top">
+                            <button
+                              type="button"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                handleDeleteLockupVariant(variant.id);
+                              }}
+                              aria-label={t.studio.snapshots.delete}
+                              className={`w-4 h-4 rounded-full flex items-center justify-center cursor-pointer shrink-0 ${
+                                isActive
+                                  ? 'text-[var(--surface)]/70 hover:text-red-300 hover:bg-white/15'
+                                  : 'opacity-0 group-hover:opacity-100 text-[var(--ink-muted)] hover:text-red-500'
+                              }`}
+                            >
+                              <X size={10} weight="bold" />
+                            </button>
+                          </Tooltip>
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+
+              <div className="px-3 pt-2.5 pb-2 shrink-0">
                 <div className="p-1 rounded-full bg-[var(--surface-subtle)] grid grid-cols-2 gap-0.5">
                   <button
                     type="button"
@@ -2530,7 +2781,7 @@ export function StudioApp({
                         </div>
                       )}
 
-                      <div className="relative">
+                      <div className="relative" data-font-list="true">
                         <MagnifyingGlass
                           size={14}
                           weight="regular"
@@ -2574,6 +2825,7 @@ export function StudioApp({
 
                       <div
                         ref={fontListRef}
+                        data-font-list="true"
                         tabIndex={0}
                         onScroll={(e) => setFontScrollTop(e.currentTarget.scrollTop)}
                         onKeyDown={handleFontListKeyDown}
@@ -2771,6 +3023,8 @@ export function StudioApp({
                               arcadeSynth.playClick();
                               handleUpdateLockup({
                                 placement: pl,
+                                symbolOffsetX: 0,
+                                symbolOffsetY: 0,
                                 textOffsetX: 0,
                                 textOffsetY: 0,
                                 baselineOffsetX: 0,
@@ -2812,15 +3066,29 @@ export function StudioApp({
                       </div>
                     </div>
 
-                    <div className="flex items-center justify-between gap-3">
-                      <span className="text-[12.5px] text-[var(--ink)]">{t.studio.lockup.showRatioFrame}</span>
-                      <CalmSwitch
-                        checked={activeProject.lockup.showRatioFrame}
-                        ariaLabel={t.studio.lockup.showRatioFrame}
-                        onChange={() =>
-                          handleUpdateLockup({ showRatioFrame: !activeProject.lockup.showRatioFrame })
-                        }
-                      />
+                    <div className="space-y-2.5">
+                      <div className="flex items-center justify-between gap-3">
+                        <span className="text-[12.5px] text-[var(--ink)]">{t.studio.lockup.showRatioFrame}</span>
+                        <CalmSwitch
+                          checked={activeProject.lockup.showRatioFrame}
+                          ariaLabel={t.studio.lockup.showRatioFrame}
+                          onChange={() =>
+                            handleUpdateLockup({ showRatioFrame: !activeProject.lockup.showRatioFrame })
+                          }
+                        />
+                      </div>
+
+                      <div className="flex items-center justify-between gap-3">
+                        <span className="text-[12.5px] text-[var(--ink)]">{t.studio.lockup.snapLabel}</span>
+                        <CalmSwitch
+                          checked={lockupSnapEnabled}
+                          ariaLabel={t.studio.lockup.snapLabel}
+                          onChange={() => {
+                            arcadeSynth.playClick();
+                            setLockupSnapEnabled((s) => !s);
+                          }}
+                        />
+                      </div>
                     </div>
 
                     <div className="space-y-3">
@@ -2907,7 +3175,9 @@ export function StudioApp({
                       </div>
                     </div>
 
-                    {(activeProject.lockup.textOffsetX !== 0 ||
+                    {((activeProject.lockup.symbolOffsetX ?? 0) !== 0 ||
+                      (activeProject.lockup.symbolOffsetY ?? 0) !== 0 ||
+                      activeProject.lockup.textOffsetX !== 0 ||
                       activeProject.lockup.textOffsetY !== 0 ||
                       activeProject.lockup.baselineOffsetX !== 0 ||
                       activeProject.lockup.baselineOffsetY !== 0) && (
@@ -2916,6 +3186,8 @@ export function StudioApp({
                         onClick={() => {
                           arcadeSynth.playClick();
                           handleUpdateLockup({
+                            symbolOffsetX: 0,
+                            symbolOffsetY: 0,
                             textOffsetX: 0,
                             textOffsetY: 0,
                             baselineOffsetX: 0,

@@ -1,8 +1,7 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" fill="none" role="img" aria-labelledby="title">
   <title id="title">Binksy Shape</title>
   <rect width="256" height="256" rx="64" fill="#141518"/>
-  <g transform="translate(128 128) scale(0.72) translate(-128 -128)">
-    <path fill="#EA581D" d="M 218 21 L 191.5 67 L 102 67 A 19 19 0 0 0 102 105 L 129.5 105 L 103 151 L 102 151 A 65 65 0 0 1 102 21 Z"/>
-    <path fill="#FFFFFF" d="M 38 235 L 64.5 189 L 154 189 A 19 19 0 0 0 154 151 L 126.5 151 L 153 105 L 154 105 A 65 65 0 0 1 154 235 Z"/>
+  <g transform="translate(128 128) scale(0.24) translate(-500 -500)">
+    <path fill="#EA581D" fill-rule="evenodd" d="M 500 125.6 L 608.08 188 L 391.92 312.8 L 500 375.2 L 716.16 250.4 L 824.24 312.8 L 824.24 687.2 L 500 874.4 L 175.76 687.2 L 175.76 437.6 L 283.84 500 L 283.84 624.8 L 500 749.6 L 716.16 624.8 L 716.16 375.2 L 500 500 L 175.76 312.8 Z"/>
   </g>
 </svg>

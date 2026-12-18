@@ -84,7 +84,7 @@ export function ExportModal({
 
     if (options.target === 'lockupPack') {
       Promise.all(
-        packVariants.slice(0, 6).map(async (v) => {
+        packVariants.map(async (v) => {
           const res = await generateExportSvg(
             project,
             graph,

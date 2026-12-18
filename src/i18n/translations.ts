@@ -153,6 +153,17 @@ export interface Translations {
       };
       ratioPreset: string;
       showRatioFrame: string;
+      snapLabel: string;
+      snapOnLabel: string;
+      snapOffLabel: string;
+      snapOnTooltip: string;
+      snapOffTooltip: string;
+      selectedSymbol: string;
+      selectedBrand: string;
+      selectedBaseline: string;
+      arrowNudgeHint: string;
+      variantStored: string;
+      renameVariant: string;
       symbolScale: string;
       gap: string;
       baselineGap: string;
@@ -289,7 +300,7 @@ export const TRANSLATIONS: Record<Language, Translations> = {
         shapeBuilder: 'Concepteur de forme',
         shapeBuilderHint: 'Clic sur case vide = ajouter · Clic sur case remplie = supprimer · Glisser = fusionner (Alt = retirer).',
         livePaint: 'Pot de peinture',
-        livePaintHint: 'Clique sur une zone pour remplir ou changer sa couleur.',
+        livePaintHint: 'Clique ou glisse pour colorer case par case sans toucher le reste du bloc.',
         eraser: 'Gomme de zones',
         eraserHint: 'Clique ou glisse pour effacer des zones du symbole.',
         perspective: 'Outil Perspective',
@@ -407,6 +418,17 @@ export const TRANSLATIONS: Record<Language, Translations> = {
         },
         ratioPreset: 'Ratio du cadre',
         showRatioFrame: 'Repères de ratio',
+        snapLabel: 'Magnétisme (aimantation)',
+        snapOnLabel: 'Aimanté',
+        snapOffLabel: 'Libre',
+        snapOnTooltip: 'Magnétisme actif · Cliquer pour désactiver (ou maintenir Alt)',
+        snapOffTooltip: 'Magnétisme désactivé · Calage libre au pixel près',
+        selectedSymbol: 'Logo',
+        selectedBrand: 'Nom',
+        selectedBaseline: 'Baseline',
+        arrowNudgeHint: 'Flèches 1px · Shift 10px',
+        variantStored: 'Stockée',
+        renameVariant: 'Renommer la variante',
         symbolScale: 'Taille symbole',
         gap: 'Espacement logo / texte',
         baselineGap: 'Espacement baseline',
@@ -434,7 +456,7 @@ export const TRANSLATIONS: Record<Language, Translations> = {
         color: 'Couleur texte',
         canvasBg: 'Fond de prévisualisation',
         resetPositions: 'Recentrer auto',
-        dragHint: 'Déplace directement le nom ou la baseline à la souris sur le canevas.',
+        dragHint: 'Clique le logo, le nom ou la baseline pour déplacer à la souris ou aux flèches.',
         catalogLoading: 'Chargement Google Fonts...',
         catalogLoaded: 'polices Google disponibles',
         catalogFallback: 'Sélection Google Fonts intégrée',
@@ -541,7 +563,7 @@ export const TRANSLATIONS: Record<Language, Translations> = {
         shapeBuilder: 'Shape Builder',
         shapeBuilderHint: 'Click empty cell = fill · Click filled cell = delete · Drag = merge (Alt = subtract).',
         livePaint: 'Live Paint Bucket',
-        livePaintHint: 'Click any closed region to fill or recolor it.',
+        livePaintHint: 'Click or drag to color individual grid cells without recoloring the whole block.',
         eraser: 'Region Eraser',
         eraserHint: 'Click or drag to delete cells from your symbol.',
         perspective: 'Perspective Tool',
@@ -659,6 +681,17 @@ export const TRANSLATIONS: Record<Language, Translations> = {
         },
         ratioPreset: 'Frame ratio',
         showRatioFrame: 'Ratio guides',
+        snapLabel: 'Magnetic snapping',
+        snapOnLabel: 'Snap on',
+        snapOffLabel: 'Free',
+        snapOnTooltip: 'Magnetic snap on · Click to disable (or hold Alt)',
+        snapOffTooltip: 'Magnetic snap off · Free pixel-precise alignment',
+        selectedSymbol: 'Logo',
+        selectedBrand: 'Name',
+        selectedBaseline: 'Baseline',
+        arrowNudgeHint: 'Arrows 1px · Shift 10px',
+        variantStored: 'Saved',
+        renameVariant: 'Rename variant',
         symbolScale: 'Symbol size',
         gap: 'Logo / text spacing',
         baselineGap: 'Baseline spacing',
@@ -686,7 +719,7 @@ export const TRANSLATIONS: Record<Language, Translations> = {
         color: 'Text color',
         canvasBg: 'Preview background',
         resetPositions: 'Auto align',
-        dragHint: 'Drag brand name or baseline directly with your mouse on canvas.',
+        dragHint: 'Click the logo, name, or baseline to drag or nudge with arrow keys.',
         catalogLoading: 'Loading Google Fonts...',
         catalogLoaded: 'Google Fonts ready',
         catalogFallback: 'Built-in Google Fonts list',

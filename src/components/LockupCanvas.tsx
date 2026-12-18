@@ -1,33 +1,57 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Minus, Plus } from '@phosphor-icons/react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { Magnet, Minus, Plus } from '@phosphor-icons/react';
 import type { Language, LockupConfig, ProjectDocument } from '@/types/project';
 import { TRANSLATIONS } from '@/i18n/translations';
 import { roundN } from '@/engine/geometry';
 import { buildSymbolGeometry, computeLockupLayout } from '@/engine/exportEngine';
 import { ensureGoogleFontLoaded } from '@/engine/googleFonts';
 import type { PlanarGraph } from '@/engine/planarBuilder';
+import { arcadeSynth } from '@/audio/arcadeSynth';
 import { Tooltip } from './Tooltip';
+
+export type LockupSelectableTarget = 'symbol' | 'brand' | 'baseline';
 
 interface LockupCanvasProps {
   project: ProjectDocument;
   graph: PlanarGraph;
   language: Language;
   inspectorOpen: boolean;
+  snapEnabled: boolean;
+  onToggleSnap: () => void;
+  selectedTarget: LockupSelectableTarget | null;
+  onSelectTarget: (target: LockupSelectableTarget | null) => void;
   onUpdateLockup: (patch: Partial<LockupConfig>) => void;
 }
+
+interface SelectionBox {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+}
+
+const SNAP_THRESHOLD = 8;
 
 export function LockupCanvas({
   project,
   graph,
   language,
   inspectorOpen,
+  snapEnabled,
+  onToggleSnap,
+  selectedTarget,
+  onSelectTarget,
   onUpdateLockup,
 }: LockupCanvasProps) {
   const t = TRANSLATIONS[language];
   const svgRef = useRef<SVGSVGElement>(null);
-  const [draggingTarget, setDraggingTarget] = useState<'brand' | 'baseline' | null>(null);
+  const brandTextRef = useRef<SVGTextElement>(null);
+  const baselineTextRef = useRef<SVGTextElement>(null);
+
+  const [draggingTarget, setDraggingTarget] = useState<LockupSelectableTarget | null>(null);
   const [snapGuideX, setSnapGuideX] = useState<number | null>(null);
   const [snapGuideY, setSnapGuideY] = useState<number | null>(null);
+  const [selectionBox, setSelectionBox] = useState<SelectionBox | null>(null);
   const [zoom, setZoom] = useState(1);
   const [pan, setPan] = useState({ x: 0, y: 0 });
   const [spacePressed, setSpacePressed] = useState(false);
@@ -44,6 +68,12 @@ export function LockupCanvas({
     origY: 0,
   });
 
+  const { lockup } = project;
+  const lockupRef = useRef(lockup);
+  lockupRef.current = lockup;
+  const selectedTargetRef = useRef(selectedTarget);
+  selectedTargetRef.current = selectedTarget;
+
   useEffect(() => {
     const isTextEditableTarget = (target: EventTarget | null): boolean => {
       if (!(target instanceof HTMLElement)) return false;
@@ -56,12 +86,57 @@ export function LockupCanvas({
       return false;
     };
 
+    const isFontPickerTarget = (target: EventTarget | null): boolean => {
+      if (!(target instanceof HTMLElement)) return false;
+      return Boolean(target.closest('[data-font-list]'));
+    };
+
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.code === 'Space' && !isTextEditableTarget(e.target)) {
         e.preventDefault();
         if (!spacePressedRef.current) {
           spacePressedRef.current = true;
           setSpacePressed(true);
+        }
+        return;
+      }
+
+      if (e.key === 'Escape' && selectedTargetRef.current !== null) {
+        onSelectTarget(null);
+        return;
+      }
+
+      if (
+        (e.key === 'ArrowLeft' || e.key === 'ArrowRight' || e.key === 'ArrowUp' || e.key === 'ArrowDown') &&
+        selectedTargetRef.current !== null &&
+        !isTextEditableTarget(e.target) &&
+        !isFontPickerTarget(e.target)
+      ) {
+        // Also ignore if focus is on a range slider so slider adjustments stay untouched
+        if (e.target instanceof HTMLInputElement && e.target.type === 'range') return;
+
+        e.preventDefault();
+        const step = e.shiftKey ? 10 : 1;
+        const dx = e.key === 'ArrowLeft' ? -step : e.key === 'ArrowRight' ? step : 0;
+        const dy = e.key === 'ArrowUp' ? -step : e.key === 'ArrowDown' ? step : 0;
+        const cur = lockupRef.current;
+        const target = selectedTargetRef.current;
+
+        if (target === 'symbol') {
+          onUpdateLockup({
+            symbolOffsetX: (cur.symbolOffsetX ?? 0) + dx,
+            symbolOffsetY: (cur.symbolOffsetY ?? 0) + dy,
+          });
+        } else if (target === 'brand') {
+          onUpdateLockup({
+            textOffsetX: cur.textOffsetX + dx,
+            textOffsetY: cur.textOffsetY + dy,
+          });
+        } else if (target === 'baseline') {
+          onUpdateLockup({
+            baselineOffsetX: cur.baselineOffsetX + dx,
+            baselineOffsetY: cur.baselineOffsetY + dy,
+          });
         }
       }
     };
@@ -93,7 +168,7 @@ export function LockupCanvas({
       window.removeEventListener('keyup', onKeyUp, true);
       window.removeEventListener('blur', onWindowBlur);
     };
-  }, []);
+  }, [onSelectTarget, onUpdateLockup]);
 
   const handleWheel = useCallback((e: React.WheelEvent) => {
     e.preventDefault();
@@ -119,6 +194,12 @@ export function LockupCanvas({
         panX: pan.x,
         panY: pan.y,
       };
+      return;
+    }
+
+    // Clicking empty background outside SVG elements deselects
+    if (!target?.closest('[data-lockup-item]')) {
+      onSelectTarget(null);
     }
   };
 
@@ -141,8 +222,6 @@ export function LockupCanvas({
     setPan({ x: 0, y: 0 });
   };
 
-  const { lockup } = project;
-
   useEffect(() => {
     ensureGoogleFontLoaded(lockup.brandName.fontFamily, [300, 400, 500, 600, 700, 800, 900]);
   }, [lockup.brandName.fontFamily]);
@@ -164,11 +243,75 @@ export function LockupCanvas({
   const symCenterOffsetY = (layout.symbolSize - bbox.height * symScale) / 2;
   const symTransform = `translate(${roundN(layout.symbolX + symCenterOffsetX)} ${roundN(layout.symbolY + symCenterOffsetY)}) scale(${roundN(symScale, 4)}) translate(${roundN(-bbox.minX)} ${roundN(-bbox.minY)})`;
 
-  const startDrag = (target: 'brand' | 'baseline', e: React.PointerEvent) => {
+  const showName = layout.nameLines.length > 0;
+  const showBase = layout.baselineLines.length > 0;
+
+  // Clear selection if baseline was hidden while selected
+  useEffect(() => {
+    if (selectedTarget === 'baseline' && !showBase) {
+      onSelectTarget(null);
+    }
+  }, [selectedTarget, showBase, onSelectTarget]);
+
+  // Measure tight selection bounding box in SVG coordinates
+  useLayoutEffect(() => {
+    if (!selectedTarget) {
+      setSelectionBox(null);
+      return;
+    }
+    if (selectedTarget === 'symbol') {
+      const w = symbolPaths.length > 0 ? bbox.width * symScale : layout.symbolSize;
+      const h = symbolPaths.length > 0 ? bbox.height * symScale : layout.symbolSize;
+      const x = symbolPaths.length > 0 ? layout.symbolX + symCenterOffsetX : layout.symbolX;
+      const y = symbolPaths.length > 0 ? layout.symbolY + symCenterOffsetY : layout.symbolY;
+      setSelectionBox({ x: x - 12, y: y - 12, width: w + 24, height: h + 24 });
+      return;
+    }
+
+    const el = selectedTarget === 'brand' ? brandTextRef.current : baselineTextRef.current;
+    if (!el) {
+      setSelectionBox(null);
+      return;
+    }
+    try {
+      const box = el.getBBox();
+      if (box.width > 0 || box.height > 0) {
+        setSelectionBox({
+          x: box.x - 12,
+          y: box.y - 8,
+          width: box.width + 24,
+          height: box.height + 16,
+        });
+      }
+    } catch {
+      setSelectionBox(null);
+    }
+  }, [
+    selectedTarget,
+    layout,
+    symbolPaths.length,
+    bbox,
+    symScale,
+    symCenterOffsetX,
+    symCenterOffsetY,
+    lockup.brandName,
+    lockup.baseline,
+  ]);
+
+  const startDrag = (target: LockupSelectableTarget, e: React.PointerEvent) => {
     if (spacePressedRef.current || spacePressed || e.button === 1) {
       return;
     }
     e.stopPropagation();
+
+    // Blur any sidebar input / font list so arrow keys immediately nudge this element
+    const activeEl = document.activeElement as HTMLElement | null;
+    if (activeEl && typeof activeEl.blur === 'function') {
+      activeEl.blur();
+    }
+
+    onSelectTarget(target);
+
     try {
       svgRef.current?.setPointerCapture(e.pointerId);
     } catch {
@@ -178,8 +321,18 @@ export function LockupCanvas({
     dragStartRef.current = {
       clientX: e.clientX,
       clientY: e.clientY,
-      origX: target === 'brand' ? lockup.textOffsetX : lockup.baselineOffsetX,
-      origY: target === 'brand' ? lockup.textOffsetY : lockup.baselineOffsetY,
+      origX:
+        target === 'symbol'
+          ? (lockup.symbolOffsetX ?? 0)
+          : target === 'brand'
+            ? lockup.textOffsetX
+            : lockup.baselineOffsetX,
+      origY:
+        target === 'symbol'
+          ? (lockup.symbolOffsetY ?? 0)
+          : target === 'brand'
+            ? lockup.textOffsetY
+            : lockup.baselineOffsetY,
     };
   };
 
@@ -193,23 +346,38 @@ export function LockupCanvas({
 
     let guideX: number | null = null;
     let guideY: number | null = null;
-    if (Math.abs(nextX) < 12) {
-      nextX = 0;
-      guideX = draggingTarget === 'brand' ? layout.textAnchorX - lockup.textOffsetX : layout.textAnchorX;
-    }
-    if (Math.abs(nextY) < 12) {
-      nextY = 0;
-      const lastNameLineY = layout.nameY + Math.max(0, layout.nameLines.length - 1) * layout.nameLineHeight;
-      guideY =
-        draggingTarget === 'brand'
-          ? layout.symbolY + layout.symbolSize / 2
-          : lastNameLineY + lockup.baselineGap + lockup.baseline.fontSize;
+    const activeSnap = snapEnabled && !e.altKey;
+
+    if (activeSnap) {
+      if (Math.abs(nextX) < SNAP_THRESHOLD) {
+        nextX = 0;
+        if (draggingTarget === 'symbol') {
+          guideX = layout.symbolX - (lockup.symbolOffsetX ?? 0) + layout.symbolSize / 2;
+        } else if (draggingTarget === 'brand') {
+          guideX = layout.textAnchorX - lockup.textOffsetX;
+        } else {
+          guideX = layout.textAnchorX;
+        }
+      }
+      if (Math.abs(nextY) < SNAP_THRESHOLD) {
+        nextY = 0;
+        const lastNameLineY = layout.nameY + Math.max(0, layout.nameLines.length - 1) * layout.nameLineHeight;
+        if (draggingTarget === 'symbol') {
+          guideY = layout.symbolY - (lockup.symbolOffsetY ?? 0) + layout.symbolSize / 2;
+        } else if (draggingTarget === 'brand') {
+          guideY = layout.symbolY + layout.symbolSize / 2;
+        } else {
+          guideY = lastNameLineY + lockup.baselineGap + lockup.baseline.fontSize;
+        }
+      }
     }
 
     setSnapGuideX(guideX);
     setSnapGuideY(guideY);
 
-    if (draggingTarget === 'brand') {
+    if (draggingTarget === 'symbol') {
+      onUpdateLockup({ symbolOffsetX: nextX, symbolOffsetY: nextY });
+    } else if (draggingTarget === 'brand') {
       onUpdateLockup({ textOffsetX: nextX, textOffsetY: nextY });
     } else {
       onUpdateLockup({ baselineOffsetX: nextX, baselineOffsetY: nextY });
@@ -222,8 +390,23 @@ export function LockupCanvas({
     setSnapGuideY(null);
   };
 
-  const showName = layout.nameLines.length > 0;
-  const showBase = layout.baselineLines.length > 0;
+  const selectedLabel =
+    selectedTarget === 'symbol'
+      ? t.studio.lockup.selectedSymbol
+      : selectedTarget === 'brand'
+        ? t.studio.lockup.selectedBrand
+        : selectedTarget === 'baseline'
+          ? t.studio.lockup.selectedBaseline
+          : null;
+
+  const selectedOffsets =
+    selectedTarget === 'symbol'
+      ? { x: lockup.symbolOffsetX ?? 0, y: lockup.symbolOffsetY ?? 0 }
+      : selectedTarget === 'brand'
+        ? { x: lockup.textOffsetX, y: lockup.textOffsetY }
+        : selectedTarget === 'baseline'
+          ? { x: lockup.baselineOffsetX, y: lockup.baselineOffsetY }
+          : null;
 
   return (
     <div
@@ -246,6 +429,12 @@ export function LockupCanvas({
         <svg
           ref={svgRef}
           viewBox={`0 0 ${layout.frameW} ${layout.frameH}`}
+          onPointerDown={(e) => {
+            if (spacePressedRef.current || spacePressed || e.button === 1) return;
+            if (!(e.target as Element)?.closest?.('[data-lockup-item]')) {
+              onSelectTarget(null);
+            }
+          }}
           onPointerMove={handlePointerMove}
           onPointerUp={endDrag}
           onPointerCancel={endDrag}
@@ -306,7 +495,21 @@ export function LockupCanvas({
             />
           )}
 
-          <g id="lockup-symbol">
+          {/* Selectable & draggable symbol */}
+          <g
+            id="lockup-symbol"
+            data-lockup-item="symbol"
+            onPointerDown={(e) => startDrag('symbol', e)}
+            className={`${spacePressed ? 'cursor-grab' : 'cursor-move hover:opacity-85'} transition-opacity`}
+          >
+            {/* Generous transparent hit area so negative space inside rings/cubes is easy to grab */}
+            <rect
+              x={layout.symbolX}
+              y={layout.symbolY}
+              width={layout.symbolSize}
+              height={layout.symbolSize}
+              fill="transparent"
+            />
             {symbolPaths.length > 0 ? (
               <g transform={symTransform}>
                 {symbolPaths.map((p) => (
@@ -351,6 +554,9 @@ export function LockupCanvas({
 
           {showName && (
             <text
+              id="lockup-brand-text"
+              ref={brandTextRef}
+              data-lockup-item="brand"
               x={layout.textAnchorX}
               y={layout.nameY}
               textAnchor={layout.svgTextAnchor}
@@ -376,6 +582,9 @@ export function LockupCanvas({
 
           {showBase && (
             <text
+              id="lockup-baseline-text"
+              ref={baselineTextRef}
+              data-lockup-item="baseline"
               x={layout.baselineX}
               y={layout.baselineY}
               textAnchor={layout.svgTextAnchor}
@@ -398,51 +607,127 @@ export function LockupCanvas({
               ))}
             </text>
           )}
+
+          {/* Crisp subtle selection outline for arrow-key nudging */}
+          {selectionBox && (
+            <g id="lockup-selection-box" pointerEvents="none">
+              <rect
+                x={selectionBox.x}
+                y={selectionBox.y}
+                width={selectionBox.width}
+                height={selectionBox.height}
+                rx="10"
+                fill="none"
+                stroke="#EA581D"
+                strokeWidth="1.8"
+                strokeDasharray="6 5"
+              />
+              {[
+                [selectionBox.x, selectionBox.y],
+                [selectionBox.x + selectionBox.width, selectionBox.y],
+                [selectionBox.x + selectionBox.width, selectionBox.y + selectionBox.height],
+                [selectionBox.x, selectionBox.y + selectionBox.height],
+              ].map(([cx, cy], idx) => (
+                <circle
+                  key={idx}
+                  cx={cx}
+                  cy={cy}
+                  r="4"
+                  fill="#FFFFFF"
+                  stroke="#EA581D"
+                  strokeWidth="1.8"
+                />
+              ))}
+            </g>
+          )}
         </svg>
 
-        <p className="mt-4 text-[12px] text-[var(--ink-muted)]/80 text-center">
-          {t.studio.lockup.dragHint}
-        </p>
+        {selectedLabel && selectedOffsets ? (
+          <div className="mt-4 inline-flex items-center gap-2 h-7 px-3 rounded-full surface-float text-[11.5px] text-[var(--ink)]">
+            <span className="w-1.5 h-1.5 rounded-full bg-[var(--accent)]" />
+            <span className="font-medium">{selectedLabel}</span>
+            <span className="text-[var(--ink-muted)]">·</span>
+            <span className="text-[var(--ink-muted)]">{t.studio.lockup.arrowNudgeHint}</span>
+            {(selectedOffsets.x !== 0 || selectedOffsets.y !== 0) && (
+              <>
+                <span className="text-[var(--ink-muted)]">·</span>
+                <span className="num-tabular text-[var(--ink-muted)]">
+                  {selectedOffsets.x >= 0 ? `+${selectedOffsets.x}` : selectedOffsets.x},{' '}
+                  {selectedOffsets.y >= 0 ? `+${selectedOffsets.y}` : selectedOffsets.y}
+                </span>
+              </>
+            )}
+          </div>
+        ) : (
+          <p className="mt-4 text-[12px] text-[var(--ink-muted)]/80 text-center">
+            {t.studio.lockup.dragHint}
+          </p>
+        )}
       </div>
 
-      {/* Compact borderless floating Zoom pill */}
+      {/* Bottom-right floating controls: 1-click Magnetism toggle + Zoom pill */}
       <div
-        className={`absolute bottom-5 flex items-center gap-0.5 p-1 rounded-full surface-float transition-[right] duration-200 ${
+        className={`absolute bottom-5 z-20 flex items-center gap-2 transition-[right] duration-200 ${
           inspectorOpen ? 'right-5 lg:right-[336px]' : 'right-5'
         }`}
       >
-        <Tooltip label={t.studio.zoomOut} placement="top">
+        <Tooltip
+          label={snapEnabled ? t.studio.lockup.snapOnTooltip : t.studio.lockup.snapOffTooltip}
+          placement="top"
+        >
           <button
             type="button"
-            onClick={() => setZoom((z) => Math.max(0.45, Number((z / 1.2).toFixed(2))))}
-            aria-label={t.studio.zoomOut}
-            className="btn-soft w-7 h-7 rounded-full flex items-center justify-center text-[var(--ink-muted)] hover:text-[var(--ink)] hover:bg-[var(--surface-subtle)] cursor-pointer"
+            onClick={() => {
+              arcadeSynth.playClick();
+              onToggleSnap();
+            }}
+            aria-label={snapEnabled ? t.studio.lockup.snapOnTooltip : t.studio.lockup.snapOffTooltip}
+            aria-pressed={snapEnabled}
+            className={`btn-soft h-9 px-3 rounded-full text-[12px] font-medium inline-flex items-center gap-1.5 cursor-pointer ${
+              snapEnabled
+                ? 'surface-float text-[var(--ink)] hover:bg-[var(--surface-hover)]'
+                : 'bg-[var(--accent)] text-white shadow-[0_6px_18px_rgba(234,88,29,0.28)] hover:opacity-95'
+            }`}
           >
-            <Minus size={13} weight="regular" />
+            <Magnet size={14} weight={snapEnabled ? 'fill' : 'regular'} />
+            <span>{snapEnabled ? t.studio.lockup.snapOnLabel : t.studio.lockup.snapOffLabel}</span>
           </button>
         </Tooltip>
 
-        <Tooltip label={t.studio.zoomFit} placement="top">
-          <button
-            type="button"
-            onClick={resetView}
-            aria-label={t.studio.zoomFit}
-            className="btn-soft h-7 px-2 rounded-full num-tabular text-[11.5px] font-medium text-[var(--ink)] hover:bg-[var(--surface-subtle)] cursor-pointer min-w-[44px]"
-          >
-            {Math.round(zoom * 100)}%
-          </button>
-        </Tooltip>
+        <div className="flex items-center gap-0.5 p-1 rounded-full surface-float">
+          <Tooltip label={t.studio.zoomOut} placement="top">
+            <button
+              type="button"
+              onClick={() => setZoom((z) => Math.max(0.45, Number((z / 1.2).toFixed(2))))}
+              aria-label={t.studio.zoomOut}
+              className="btn-soft w-7 h-7 rounded-full flex items-center justify-center text-[var(--ink-muted)] hover:text-[var(--ink)] hover:bg-[var(--surface-subtle)] cursor-pointer"
+            >
+              <Minus size={13} weight="regular" />
+            </button>
+          </Tooltip>
 
-        <Tooltip label={t.studio.zoomIn} placement="top">
-          <button
-            type="button"
-            onClick={() => setZoom((z) => Math.min(3.5, Number((z * 1.2).toFixed(2))))}
-            aria-label={t.studio.zoomIn}
-            className="btn-soft w-7 h-7 rounded-full flex items-center justify-center text-[var(--ink-muted)] hover:text-[var(--ink)] hover:bg-[var(--surface-subtle)] cursor-pointer"
-          >
-            <Plus size={13} weight="regular" />
-          </button>
-        </Tooltip>
+          <Tooltip label={t.studio.zoomFit} placement="top">
+            <button
+              type="button"
+              onClick={resetView}
+              aria-label={t.studio.zoomFit}
+              className="btn-soft h-7 px-2 rounded-full num-tabular text-[11.5px] font-medium text-[var(--ink)] hover:bg-[var(--surface-subtle)] cursor-pointer min-w-[44px]"
+            >
+              {Math.round(zoom * 100)}%
+            </button>
+          </Tooltip>
+
+          <Tooltip label={t.studio.zoomIn} placement="top">
+            <button
+              type="button"
+              onClick={() => setZoom((z) => Math.min(3.5, Number((z * 1.2).toFixed(2))))}
+              aria-label={t.studio.zoomIn}
+              className="btn-soft w-7 h-7 rounded-full flex items-center justify-center text-[var(--ink-muted)] hover:text-[var(--ink)] hover:bg-[var(--surface-subtle)] cursor-pointer"
+            >
+              <Plus size={13} weight="regular" />
+            </button>
+          </Tooltip>
+        </div>
       </div>
     </div>
   );

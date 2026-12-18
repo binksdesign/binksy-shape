@@ -196,4 +196,29 @@ describe('BINKSY SHAPE - Export, Perspective & Project Persistence Conformance',
     expect(textPreview).toContain('01-binksy-studio-horizontal-droite.svg');
     expect(textPreview).toContain('02-binksy-studio-empile-dessous.svg');
   });
+
+  it('applies fine symbolOffsetX/Y and baselineOffsetX/Y (for optical calibration & arrow nudging) accurately in layout and SVG export', async () => {
+    const proj = createProjectDocument('Optical Check', 'sq-pure-4', true);
+    const graph = buildPlanarGraph(generateGridCurves(proj.grid));
+
+    const baseLayout = computeLockupLayout(proj);
+    proj.lockup.symbolOffsetX = -14;
+    proj.lockup.symbolOffsetY = 9;
+    proj.lockup.baselineOffsetX = 3;
+    proj.lockup.baselineOffsetY = -2;
+
+    const nudgedLayout = computeLockupLayout(proj);
+    expect(nudgedLayout.symbolX).toBe(baseLayout.symbolX - 14);
+    expect(nudgedLayout.symbolY).toBe(baseLayout.symbolY + 9);
+    expect(nudgedLayout.baselineX).toBe(baseLayout.baselineX + 3);
+    expect(nudgedLayout.baselineY).toBe(baseLayout.baselineY - 2);
+
+    const svgRes = await generateExportSvg(proj, graph, {
+      ...BASE_EXPORT_OPTS,
+      target: 'fullLogo',
+      background: 'light',
+    });
+    expect(svgRes.svg).toContain(`x="${nudgedLayout.baselineX}"`);
+    expect(svgRes.svg).not.toContain('NaN');
+  });
 });

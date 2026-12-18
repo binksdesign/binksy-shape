@@ -32,7 +32,7 @@ interface SymbolCanvasProps {
   inspectorOpen: boolean;
   onMergeFaces: (faceKeys: string[]) => void;
   onSubtractFaces: (faceKeys: string[]) => void;
-  onPaintFace: (faceKey: string) => void;
+  onPaintFaces: (faceKeys: string[]) => void;
   onAddPrimitive: (prim: PrimitiveShape) => void;
   onUpdatePerspective: (next: PerspectiveConfig, recordHistory?: boolean) => void;
   onSelectPerspectiveTool: () => void;
@@ -47,7 +47,7 @@ export function SymbolCanvas({
   inspectorOpen,
   onMergeFaces,
   onSubtractFaces,
-  onPaintFace,
+  onPaintFaces,
   onAddPrimitive,
   onUpdatePerspective,
   onSelectPerspectiveTool,
@@ -83,6 +83,7 @@ export function SymbolCanvas({
   const isPanningRef = useRef(false);
   const panOriginRef = useRef({ clientX: 0, clientY: 0, panX: 0, panY: 0 });
   const activeBuilderDragRef = useRef(false);
+  const activePaintDragRef = useRef(false);
   const dragTrailRef = useRef<Point2D[]>([]);
   const dragFaceKeysRef = useRef<string[]>([]);
   const dragIsSubtractRef = useRef(false);
@@ -315,7 +316,14 @@ export function SymbolCanvas({
 
     const face = hitTestFace(graph, pt);
     if (tool === 'livePaint') {
-      if (face) onPaintFace(face.key);
+      activePaintDragRef.current = true;
+      dragIsSubtractRef.current = false;
+      dragTrailRef.current = [pt];
+      const initialKeys = face ? expandKeysWithSymmetry([face.key]) : [];
+      dragFaceKeysRef.current = initialKeys;
+      setDragIsSubtract(false);
+      setDragTrail([pt]);
+      setDragFaceKeys(initialKeys);
       return;
     }
 
@@ -389,6 +397,17 @@ export function SymbolCanvas({
     setSnapPreview(null);
     const face = hitTestFace(graph, pt);
     setHoveredFaceKey(face?.key ?? null);
+
+    if (activePaintDragRef.current) {
+      const nextTrail = [...dragTrailRef.current, pt];
+      dragTrailRef.current = nextTrail;
+      const crossed = collectFacesAlongPolyline(graph, nextTrail).map((f) => f.key);
+      const expanded = expandKeysWithSymmetry(crossed);
+      dragFaceKeysRef.current = expanded;
+      setDragTrail(nextTrail);
+      setDragFaceKeys(expanded);
+      return;
+    }
 
     if (activeBuilderDragRef.current) {
       const nextTrail = [...dragTrailRef.current, pt];
@@ -491,6 +510,19 @@ export function SymbolCanvas({
       return;
     }
 
+    if (activePaintDragRef.current) {
+      activePaintDragRef.current = false;
+      const keysToCommit = dragFaceKeysRef.current;
+      dragTrailRef.current = [];
+      dragFaceKeysRef.current = [];
+      setDragTrail([]);
+      setDragFaceKeys([]);
+      if (keysToCommit.length > 0) {
+        onPaintFaces(keysToCommit);
+      }
+      return;
+    }
+
     if (activeBuilderDragRef.current) {
       activeBuilderDragRef.current = false;
       const keysToCommit = dragFaceKeysRef.current;
@@ -516,6 +548,7 @@ export function SymbolCanvas({
     if (
       !hoveredFaceKey ||
       activeBuilderDragRef.current ||
+      activePaintDragRef.current ||
       isDrawTool ||
       tool === 'pan' ||
       spacePressed ||
@@ -531,6 +564,12 @@ export function SymbolCanvas({
     tool === 'eraser' ||
     altPressed ||
     (tool === 'shapeBuilder' && hoveredFaceKey !== null && filledFaceKeys.has(hoveredFaceKey));
+
+  const isLightActiveColor =
+    project.activeColor.toLowerCase() === '#ffffff' ||
+    project.activeColor.toLowerCase() === '#f4f4f2' ||
+    project.activeColor.toLowerCase() === '#f1f1ed';
+  const paintStrokeColor = isLightActiveColor ? '#EA581D' : project.activeColor;
 
   const panModeActive = tool === 'pan' || spacePressed;
   const cursorClass = isPanning
@@ -709,20 +748,32 @@ export function SymbolCanvas({
               </g>
             )}
 
-          {/* Live hover highlight (soft red = auto-delete filled cell, soft orange = add/merge) */}
+          {/* Live hover highlight (per-cell active color for Paint Bucket, red = delete, orange = add/merge) */}
           {hoverKeys.length > 0 && (
             <g pointerEvents="none">
               {hoverKeys.map((k) => {
                 const face = graph.faceByKey.get(k);
                 if (!face) return null;
+                const fillCol =
+                  tool === 'livePaint'
+                    ? project.activeColor
+                    : hoverIsDelete
+                      ? '#E5484D'
+                      : '#EA581D';
+                const strokeCol =
+                  tool === 'livePaint'
+                    ? paintStrokeColor
+                    : hoverIsDelete
+                      ? '#E5484D'
+                      : '#EA581D';
                 return (
                   <path
                     key={k}
                     d={face.svgPath}
-                    fill={hoverIsDelete ? '#E5484D' : '#EA581D'}
-                    fillOpacity={hoverIsDelete ? '0.24' : '0.18'}
-                    stroke={hoverIsDelete ? '#E5484D' : '#EA581D'}
-                    strokeWidth="2.2"
+                    fill={fillCol}
+                    fillOpacity={tool === 'livePaint' ? '0.45' : hoverIsDelete ? '0.24' : '0.18'}
+                    stroke={strokeCol}
+                    strokeWidth="2.4"
                     fillRule="evenodd"
                   />
                 );
@@ -730,19 +781,31 @@ export function SymbolCanvas({
             </g>
           )}
 
-          {/* Live Shape Builder drag selection preview */}
+          {/* Live Shape Builder / Per-Cell Paint Bucket drag selection preview */}
           {dragFaceKeys.length > 0 && (
             <g pointerEvents="none">
               {dragFaceKeys.map((k) => {
                 const face = graph.faceByKey.get(k);
                 if (!face) return null;
+                const fillCol =
+                  tool === 'livePaint'
+                    ? project.activeColor
+                    : dragIsSubtract
+                      ? '#E5484D'
+                      : '#EA581D';
+                const strokeCol =
+                  tool === 'livePaint'
+                    ? paintStrokeColor
+                    : dragIsSubtract
+                      ? '#E5484D'
+                      : '#EA581D';
                 return (
                   <path
                     key={k}
                     d={face.svgPath}
-                    fill={dragIsSubtract ? '#E5484D' : '#EA581D'}
-                    fillOpacity="0.34"
-                    stroke={dragIsSubtract ? '#E5484D' : '#EA581D'}
+                    fill={fillCol}
+                    fillOpacity={tool === 'livePaint' ? '0.68' : '0.34'}
+                    stroke={strokeCol}
                     strokeWidth="2.6"
                     fillRule="evenodd"
                   />
@@ -751,12 +814,18 @@ export function SymbolCanvas({
             </g>
           )}
 
-          {/* Shape Builder swipe trail */}
+          {/* Shape Builder / Paint Bucket swipe trail */}
           {dragTrail.length > 1 && (
             <polyline
               points={dragTrail.map((p) => `${roundN(p.x)},${roundN(p.y)}`).join(' ')}
               fill="none"
-              stroke={dragIsSubtract ? '#E5484D' : '#EA581D'}
+              stroke={
+                tool === 'livePaint'
+                  ? paintStrokeColor
+                  : dragIsSubtract
+                    ? '#E5484D'
+                    : '#EA581D'
+              }
               strokeWidth="4"
               strokeLinecap="round"
               strokeLinejoin="round"
@@ -904,7 +973,7 @@ export function SymbolCanvas({
 
       {/* Compact borderless floating Zoom pill */}
       <div
-        className={`absolute bottom-5 flex items-center gap-0.5 p-1 rounded-full surface-float transition-[right] duration-200 ${
+        className={`absolute bottom-5 z-20 flex items-center gap-0.5 p-1 rounded-full surface-float transition-[right] duration-200 ${
           inspectorOpen ? 'right-5 lg:right-[336px]' : 'right-5'
         }`}
       >

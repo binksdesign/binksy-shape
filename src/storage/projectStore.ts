@@ -26,6 +26,8 @@ export function createDefaultLockup(name = 'SOLARIS'): LockupConfig {
     symbolScale: 1,
     gap: 56,
     align: 'start',
+    symbolOffsetX: 0,
+    symbolOffsetY: 0,
     textOffsetX: 0,
     textOffsetY: 0,
     baselineOffsetX: 0,

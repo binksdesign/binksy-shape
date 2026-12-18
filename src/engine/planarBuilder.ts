@@ -1,4 +1,4 @@
-import type { Point2D, PrimitiveShape, SymmetryMode } from '@/types/project';
+import type { MergedLogoShape, Point2D, PrimitiveShape, SymmetryMode } from '@/types/project';
 import {
   ARTBOARD_SIZE,
   TAU,
@@ -1110,6 +1110,241 @@ export function curveToSvgPath(c: ConstructionCurve): string {
   const r = roundN(c.r);
   const largeArc = c.sweepAngle > Math.PI + 1e-4 ? 1 : 0;
   return `M ${roundN(p1.x)} ${roundN(p1.y)} A ${r} ${r} 0 ${largeArc} 1 ${roundN(p2.x)} ${roundN(p2.y)}`;
+}
+
+/**
+ * Split a list of face keys into edge-adjacent connected components using the planar half-edge graph.
+ * Any face key not present in the current graph is preserved untouched.
+ */
+export function splitIntoConnectedFaceComponents(
+  graph: PlanarGraph,
+  faceKeys: string[],
+): string[][] {
+  const uniqueKeys = Array.from(new Set(faceKeys));
+  if (uniqueKeys.length <= 1) return uniqueKeys.length === 1 ? [uniqueKeys] : [];
+
+  const validKeys: string[] = [];
+  const unknownKeys: string[] = [];
+  const heToFace = new Map<number, string>();
+
+  for (const key of uniqueKeys) {
+    const face = graph.faceByKey.get(key);
+    if (!face) {
+      unknownKeys.push(key);
+      continue;
+    }
+    validKeys.push(key);
+    for (const heId of face.outerHalfEdges) {
+      heToFace.set(heId, key);
+    }
+    for (const hole of face.holeHalfEdges) {
+      for (const heId of hole) {
+        heToFace.set(heId, key);
+      }
+    }
+  }
+
+  const adj = new Map<string, string[]>();
+  for (const key of validKeys) adj.set(key, []);
+
+  for (const key of validKeys) {
+    const face = graph.faceByKey.get(key)!;
+    const neighbors = adj.get(key)!;
+    const checkHe = (heId: number) => {
+      const twin = graph.halfEdges[heId]?.twin;
+      if (twin === undefined) return;
+      const nb = heToFace.get(twin);
+      if (nb && nb !== key) {
+        neighbors.push(nb);
+      }
+    };
+    for (const heId of face.outerHalfEdges) checkHe(heId);
+    for (const hole of face.holeHalfEdges) {
+      for (const heId of hole) checkHe(heId);
+    }
+  }
+
+  const visited = new Set<string>();
+  const components: string[][] = [];
+
+  for (const startKey of validKeys) {
+    if (visited.has(startKey)) continue;
+    const comp: string[] = [];
+    const queue = [startKey];
+    visited.add(startKey);
+    while (queue.length > 0) {
+      const cur = queue.shift()!;
+      comp.push(cur);
+      for (const nb of adj.get(cur) ?? []) {
+        if (!visited.has(nb)) {
+          visited.add(nb);
+          queue.push(nb);
+        }
+      }
+    }
+    components.push(comp);
+  }
+
+  if (unknownKeys.length > 0) {
+    components.push(unknownKeys);
+  }
+  return components;
+}
+
+/**
+ * Paint individual grid cells (`targetFaceKeys`) with `fillColor` without recoloring
+ * the rest of any merged block they belonged to.
+ * - Extracts each painted cell cleanly from differently-colored shapes (splitting islands if needed).
+ * - Coalesces edge-adjacent cells sharing the exact same color into seamless unified contours.
+ */
+export function paintFacesPerCell(
+  shapes: MergedLogoShape[],
+  graph: PlanarGraph,
+  targetFaceKeys: string[],
+  fillColor: string,
+  createId: () => string,
+): MergedLogoShape[] {
+  const uniqueTargets = Array.from(new Set(targetFaceKeys));
+  if (uniqueTargets.length === 0) return shapes;
+
+  const targetSet = new Set(uniqueTargets);
+  const normColor = fillColor.trim().toLowerCase();
+
+  const alreadySameColor = new Set<string>();
+  for (const s of shapes) {
+    if (s.fill.trim().toLowerCase() === normColor) {
+      for (const k of s.faceKeys) alreadySameColor.add(k);
+    }
+  }
+  if (uniqueTargets.every((k) => alreadySameColor.has(k))) {
+    return shapes;
+  }
+
+  const otherColorShapes: MergedLogoShape[] = [];
+  const sameColorPool: string[] = [];
+  const sameColorExistingIds: Array<{ id: string; keys: Set<string> }> = [];
+
+  for (const s of shapes) {
+    const isSameStyle =
+      s.fill.trim().toLowerCase() === normColor &&
+      Math.abs(s.opacity - 1) < 1e-4 &&
+      s.cornerRadius === 0;
+
+    if (isSameStyle) {
+      for (const k of s.faceKeys) sameColorPool.push(k);
+      sameColorExistingIds.push({ id: s.id, keys: new Set(s.faceKeys) });
+    } else {
+      const remaining = s.faceKeys.filter((k) => !targetSet.has(k));
+      if (remaining.length === 0) continue;
+      if (remaining.length === s.faceKeys.length) {
+        otherColorShapes.push(s);
+      } else {
+        const comps = splitIntoConnectedFaceComponents(graph, remaining);
+        comps.forEach((comp, idx) => {
+          otherColorShapes.push({
+            ...s,
+            id: idx === 0 ? s.id : createId(),
+            faceKeys: comp,
+          });
+        });
+      }
+    }
+  }
+
+  for (const k of uniqueTargets) {
+    sameColorPool.push(k);
+  }
+
+  const mergedComps = splitIntoConnectedFaceComponents(graph, sameColorPool);
+  const usedIds = new Set<string>();
+  const sameColorShapes: MergedLogoShape[] = mergedComps.map((comp) => {
+    let reuseId: string | null = null;
+    for (const prev of sameColorExistingIds) {
+      if (!usedIds.has(prev.id) && comp.some((k) => prev.keys.has(k))) {
+        reuseId = prev.id;
+        usedIds.add(prev.id);
+        break;
+      }
+    }
+    return {
+      id: reuseId ?? createId(),
+      faceKeys: comp,
+      fill: fillColor,
+      opacity: 1,
+      cornerRadius: 0,
+    };
+  });
+
+  return [...otherColorShapes, ...sameColorShapes];
+}
+
+/**
+ * Shape Builder merge: merges swept `incomingFaceKeys` (plus overlapped shapes) and seamlessly
+ * coalesces edge-adjacent shapes of the same active color to prevent subpixel SVG seams.
+ */
+export function mergeFacesSeamless(
+  shapes: MergedLogoShape[],
+  graph: PlanarGraph,
+  incomingFaceKeys: string[],
+  fillColor: string,
+  createId: () => string,
+): MergedLogoShape[] {
+  const uniqueIncoming = Array.from(new Set(incomingFaceKeys));
+  if (uniqueIncoming.length === 0) return shapes;
+
+  const incomingSet = new Set(uniqueIncoming);
+  const normColor = fillColor.trim().toLowerCase();
+
+  const untouched: MergedLogoShape[] = [];
+  const mergedKeys = new Set<string>(uniqueIncoming);
+
+  for (const s of shapes) {
+    const overlaps = s.faceKeys.some((k) => incomingSet.has(k));
+    if (overlaps) {
+      for (const k of s.faceKeys) mergedKeys.add(k);
+    } else {
+      untouched.push(s);
+    }
+  }
+
+  const otherColorShapes: MergedLogoShape[] = [];
+  const sameColorKeys = new Set<string>(mergedKeys);
+  const sameColorExistingIds: Array<{ id: string; keys: Set<string> }> = [];
+
+  for (const s of untouched) {
+    const isSameStyle =
+      s.fill.trim().toLowerCase() === normColor &&
+      Math.abs(s.opacity - 1) < 1e-4 &&
+      s.cornerRadius === 0;
+    if (isSameStyle) {
+      for (const k of s.faceKeys) sameColorKeys.add(k);
+      sameColorExistingIds.push({ id: s.id, keys: new Set(s.faceKeys) });
+    } else {
+      otherColorShapes.push(s);
+    }
+  }
+
+  const comps = splitIntoConnectedFaceComponents(graph, Array.from(sameColorKeys));
+  const usedIds = new Set<string>();
+  const sameColorShapes: MergedLogoShape[] = comps.map((comp) => {
+    let reuseId: string | null = null;
+    for (const prev of sameColorExistingIds) {
+      if (!usedIds.has(prev.id) && comp.some((k) => prev.keys.has(k))) {
+        reuseId = prev.id;
+        usedIds.add(prev.id);
+        break;
+      }
+    }
+    return {
+      id: reuseId ?? createId(),
+      faceKeys: comp,
+      fill: fillColor,
+      opacity: 1,
+      cornerRadius: 0,
+    };
+  });
+
+  return [...otherColorShapes, ...sameColorShapes];
 }
 
 /** Create a starter signature geometric logo mark on a preset so users immediately see an example when desired */
