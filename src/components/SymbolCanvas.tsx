@@ -59,6 +59,7 @@ export function SymbolCanvas({
   const [zoom, setZoom] = useState(1);
   const [pan, setPan] = useState({ x: 0, y: 0 });
   const [spacePressed, setSpacePressed] = useState(false);
+  const [isPanning, setIsPanning] = useState(false);
   const [altPressed, setAltPressed] = useState(false);
 
   const [hoveredFaceKey, setHoveredFaceKey] = useState<string | null>(null);
@@ -78,6 +79,7 @@ export function SymbolCanvas({
     hh: number;
   } | null>(null);
 
+  const spacePressedRef = useRef(false);
   const isPanningRef = useRef(false);
   const panOriginRef = useRef({ clientX: 0, clientY: 0, panX: 0, panY: 0 });
   const activeBuilderDragRef = useRef(false);
@@ -89,22 +91,57 @@ export function SymbolCanvas({
   const dragCrossedMultipleRef = useRef(false);
 
   useEffect(() => {
+    const isTextEditableTarget = (target: EventTarget | null): boolean => {
+      if (!(target instanceof HTMLElement)) return false;
+      if (target.isContentEditable) return true;
+      if (target instanceof HTMLTextAreaElement || target instanceof HTMLSelectElement) return true;
+      if (target instanceof HTMLInputElement) {
+        const nonTextTypes = new Set(['button', 'submit', 'reset', 'checkbox', 'radio', 'range', 'color', 'file']);
+        return !nonTextTypes.has(target.type);
+      }
+      return false;
+    };
+
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.code === 'Space' && !(e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement)) {
+      if (e.code === 'Space' && !isTextEditableTarget(e.target)) {
         e.preventDefault();
-        setSpacePressed(true);
+        if (!spacePressedRef.current) {
+          spacePressedRef.current = true;
+          setSpacePressed(true);
+          setHoveredFaceKey(null);
+        }
       }
       if (e.key === 'Alt') setAltPressed(true);
     };
+
     const onKeyUp = (e: KeyboardEvent) => {
-      if (e.code === 'Space') setSpacePressed(false);
+      if (e.code === 'Space') {
+        if (!isTextEditableTarget(e.target)) {
+          e.preventDefault();
+        }
+        spacePressedRef.current = false;
+        setSpacePressed(false);
+      }
       if (e.key === 'Alt') setAltPressed(false);
     };
-    window.addEventListener('keydown', onKeyDown);
-    window.addEventListener('keyup', onKeyUp);
+
+    const onWindowBlur = () => {
+      spacePressedRef.current = false;
+      setSpacePressed(false);
+      setAltPressed(false);
+      if (isPanningRef.current) {
+        isPanningRef.current = false;
+        setIsPanning(false);
+      }
+    };
+
+    window.addEventListener('keydown', onKeyDown, true);
+    window.addEventListener('keyup', onKeyUp, true);
+    window.addEventListener('blur', onWindowBlur);
     return () => {
-      window.removeEventListener('keydown', onKeyDown);
-      window.removeEventListener('keyup', onKeyUp);
+      window.removeEventListener('keydown', onKeyDown, true);
+      window.removeEventListener('keyup', onKeyUp, true);
+      window.removeEventListener('blur', onWindowBlur);
     };
   }, []);
 
@@ -185,7 +222,54 @@ export function SymbolCanvas({
     setZoom((z) => Math.max(0.45, Math.min(4.5, Number((z * factor).toFixed(3)))));
   }, []);
 
+  const beginPan = useCallback(
+    (clientX: number, clientY: number, targetEl?: HTMLElement | SVGElement | null, pointerId?: number) => {
+      if (targetEl && pointerId !== undefined) {
+        try {
+          targetEl.setPointerCapture(pointerId);
+        } catch {
+          // ignore synthetic events
+        }
+      }
+      isPanningRef.current = true;
+      setIsPanning(true);
+      panOriginRef.current = {
+        clientX,
+        clientY,
+        panX: pan.x,
+        panY: pan.y,
+      };
+    },
+    [pan.x, pan.y],
+  );
+
+  const handleContainerPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
+    const target = e.target as HTMLElement | null;
+    if (target?.closest('button, input, select, textarea, a')) return;
+    if (tool === 'pan' || spacePressedRef.current || spacePressed || e.button === 1) {
+      e.preventDefault();
+      beginPan(e.clientX, e.clientY, e.currentTarget, e.pointerId);
+    }
+  };
+
+  const handleContainerPointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (!isPanningRef.current) return;
+    const dx = e.clientX - panOriginRef.current.clientX;
+    const dy = e.clientY - panOriginRef.current.clientY;
+    setPan({ x: panOriginRef.current.panX + dx, y: panOriginRef.current.panY + dy });
+  };
+
+  const handleContainerPointerUp = () => {
+    if (isPanningRef.current) {
+      isPanningRef.current = false;
+      setIsPanning(false);
+    }
+  };
+
   const handleCornerPointerDown = (cornerIdx: number, e: React.PointerEvent) => {
+    if (tool === 'pan' || spacePressedRef.current || spacePressed || e.button === 1) {
+      return;
+    }
     e.stopPropagation();
     try {
       svgRef.current?.setPointerCapture(e.pointerId);
@@ -205,21 +289,17 @@ export function SymbolCanvas({
   };
 
   const handlePointerDown = (e: React.PointerEvent<SVGSVGElement>) => {
+    if (tool === 'pan' || spacePressedRef.current || spacePressed || e.button === 1) {
+      e.preventDefault();
+      e.stopPropagation();
+      beginPan(e.clientX, e.clientY, e.currentTarget, e.pointerId);
+      return;
+    }
+
     try {
       (e.currentTarget as SVGSVGElement).setPointerCapture(e.pointerId);
     } catch {
       // ignore
-    }
-
-    if (tool === 'pan' || spacePressed || e.button === 1) {
-      isPanningRef.current = true;
-      panOriginRef.current = {
-        clientX: e.clientX,
-        clientY: e.clientY,
-        panX: pan.x,
-        panY: pan.y,
-      };
-      return;
     }
 
     if (tool === 'perspective') return;
@@ -338,6 +418,7 @@ export function SymbolCanvas({
   const finishInteraction = () => {
     if (isPanningRef.current) {
       isPanningRef.current = false;
+      setIsPanning(false);
       return;
     }
 
@@ -437,26 +518,36 @@ export function SymbolCanvas({
       activeBuilderDragRef.current ||
       isDrawTool ||
       tool === 'pan' ||
+      spacePressed ||
+      isPanning ||
       tool === 'perspective'
     ) {
       return [];
     }
     return expandKeysWithSymmetry([hoveredFaceKey]);
-  }, [hoveredFaceKey, expandKeysWithSymmetry, isDrawTool, tool]);
+  }, [hoveredFaceKey, expandKeysWithSymmetry, isDrawTool, tool, spacePressed, isPanning]);
 
   const hoverIsDelete =
     tool === 'eraser' ||
     altPressed ||
     (tool === 'shapeBuilder' && hoveredFaceKey !== null && filledFaceKeys.has(hoveredFaceKey));
 
-  const cursorClass =
-    tool === 'pan' || spacePressed
+  const panModeActive = tool === 'pan' || spacePressed;
+  const cursorClass = isPanning
+    ? 'cursor-grabbing'
+    : panModeActive
       ? 'cursor-grab active:cursor-grabbing'
       : isDrawTool
         ? 'cursor-crosshair'
         : tool === 'perspective'
           ? 'cursor-default'
           : 'cursor-pointer';
+
+  const containerCursorClass = isPanning
+    ? 'cursor-grabbing'
+    : panModeActive
+      ? 'cursor-grab'
+      : '';
 
   const resetView = () => {
     setZoom(1);
@@ -467,7 +558,11 @@ export function SymbolCanvas({
     <div
       ref={containerRef}
       onWheel={handleWheel}
-      className="relative flex-1 h-full overflow-hidden bg-[var(--canvas-bg)] select-none"
+      onPointerDown={handleContainerPointerDown}
+      onPointerMove={handleContainerPointerMove}
+      onPointerUp={handleContainerPointerUp}
+      onPointerCancel={handleContainerPointerUp}
+      className={`relative flex-1 h-full overflow-hidden bg-[var(--canvas-bg)] select-none ${containerCursorClass}`}
     >
       {/* Pure calm centered floating artboard — zero borders, zero background noise */}
       <div

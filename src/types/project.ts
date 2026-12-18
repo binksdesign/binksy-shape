@@ -152,6 +152,7 @@ export interface LockupTextStyle {
   fontWeight: number;
   fontSize: number;
   letterSpacing: number;
+  lineHeight?: number;
   uppercase: boolean;
   color: string;
 }
@@ -174,6 +175,13 @@ export interface LockupConfig {
   backgroundColor: string;
   brandName: LockupTextStyle;
   baseline: LockupTextStyle;
+}
+
+export interface LockupVariant {
+  id: string;
+  name: string;
+  createdAt: string;
+  config: LockupConfig;
 }
 
 export interface ReferenceUnderlay {
@@ -216,10 +224,12 @@ export interface ProjectDocument {
   portfolioMode: boolean;
   reference: ReferenceUnderlay | null;
   lockup: LockupConfig;
+  lockupVariants?: LockupVariant[];
+  activeLockupVariantId?: string | null;
   snapshots: VariantSnapshot[];
 }
 
-export type ExportTarget = 'grid' | 'symbol' | 'fullLogo' | 'portfolio';
+export type ExportTarget = 'grid' | 'symbol' | 'fullLogo' | 'lockupPack' | 'portfolio';
 export type ExportFormat = 'svg' | 'png' | 'jpeg';
 export type SvgTextMode = 'editable' | 'outlines';
 

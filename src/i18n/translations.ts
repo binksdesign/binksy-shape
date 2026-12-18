@@ -155,7 +155,23 @@ export interface Translations {
       showRatioFrame: string;
       symbolScale: string;
       gap: string;
+      baselineGap: string;
+      lineHeight: string;
+      multilineHint: string;
+      variantsTitle: string;
+      addVariant: string;
+      generateKit: string;
+      variantsEmpty: string;
+      exportAllVariants: string;
       fontSearch: string;
+      fontSourceGoogle: string;
+      fontSourceLocal: string;
+      loadComputerFonts: string;
+      importFontFile: string;
+      computerFontsHint: string;
+      computerFontsUnsupported: string;
+      computerFontsDenied: string;
+      useTypedSystemFont: string;
       allCategories: string;
       weight: string;
       size: string;
@@ -192,6 +208,7 @@ export interface Translations {
         grid: string;
         symbol: string;
         fullLogo: string;
+        lockupPack: string;
         portfolio: string;
       };
       format: string;
@@ -391,8 +408,24 @@ export const TRANSLATIONS: Record<Language, Translations> = {
         ratioPreset: 'Ratio du cadre',
         showRatioFrame: 'Repères de ratio',
         symbolScale: 'Taille symbole',
-        gap: 'Espacement',
-        fontSearch: 'Rechercher dans Google Fonts...',
+        gap: 'Espacement logo / texte',
+        baselineGap: 'Espacement baseline',
+        lineHeight: 'Interligne',
+        multilineHint: 'Entrée pour passer à la ligne',
+        variantsTitle: 'Variantes Lockup',
+        addVariant: 'Ajouter',
+        generateKit: 'Kit 4 formats',
+        variantsEmpty: 'Enregistre plusieurs mises en page (droite, dessous, compact) puis exporte tout en 1 clic.',
+        exportAllVariants: 'Exporter le pack (.zip)',
+        fontSearch: 'Rechercher une police...',
+        fontSourceGoogle: 'Google Fonts',
+        fontSourceLocal: 'Mon ordinateur',
+        loadComputerFonts: 'Scanner Mac / PC',
+        importFontFile: '+ Fichier (.ttf/.otf)',
+        computerFontsHint: 'Polices détectées sur cet ordinateur. Scanne Mac/PC ou importe un fichier pour accéder à toutes tes polices.',
+        computerFontsUnsupported: 'Scan auto disponible sur Chrome / Edge. Importe un fichier .ttf/.otf ou tape le nom exact de ta police ci-dessus.',
+        computerFontsDenied: 'Accès refusé par le navigateur. Autorise les polices locales ou importe un fichier .ttf/.otf.',
+        useTypedSystemFont: 'Utiliser cette police système',
         allCategories: 'Toutes',
         weight: 'Graisse',
         size: 'Taille',
@@ -428,7 +461,8 @@ export const TRANSLATIONS: Record<Language, Translations> = {
         targets: {
           grid: 'Grille seule',
           symbol: 'Symbole seul',
-          fullLogo: 'Logo complet',
+          fullLogo: 'Lockup actif',
+          lockupPack: 'Pack variantes (.zip)',
           portfolio: 'Planche Portfolio',
         },
         format: 'Format',
@@ -626,8 +660,24 @@ export const TRANSLATIONS: Record<Language, Translations> = {
         ratioPreset: 'Frame ratio',
         showRatioFrame: 'Ratio guides',
         symbolScale: 'Symbol size',
-        gap: 'Spacing',
-        fontSearch: 'Search Google Fonts...',
+        gap: 'Logo / text spacing',
+        baselineGap: 'Baseline spacing',
+        lineHeight: 'Line height',
+        multilineHint: 'Press Enter for a new line',
+        variantsTitle: 'Lockup Variants',
+        addVariant: 'Add',
+        generateKit: '4-format kit',
+        variantsEmpty: 'Save multiple lockup layouts (right, stacked, compact) and export all at once.',
+        exportAllVariants: 'Export pack (.zip)',
+        fontSearch: 'Search fonts...',
+        fontSourceGoogle: 'Google Fonts',
+        fontSourceLocal: 'My Computer',
+        loadComputerFonts: 'Scan Mac / PC',
+        importFontFile: '+ File (.ttf/.otf)',
+        computerFontsHint: 'System fonts detected on this computer. Scan Mac/PC or import font files for your full library.',
+        computerFontsUnsupported: 'Full auto-scan runs in Chrome / Edge. Import a .ttf/.otf file or type any installed font name above.',
+        computerFontsDenied: 'Permission denied by browser. Allow local fonts or import a .ttf/.otf file.',
+        useTypedSystemFont: 'Use this system font',
         allCategories: 'All',
         weight: 'Weight',
         size: 'Size',
@@ -663,7 +713,8 @@ export const TRANSLATIONS: Record<Language, Translations> = {
         targets: {
           grid: 'Grid only',
           symbol: 'Symbol only',
-          fullLogo: 'Full logo',
+          fullLogo: 'Active lockup',
+          lockupPack: 'Variants pack (.zip)',
           portfolio: 'Portfolio Sheet',
         },
         format: 'Format',

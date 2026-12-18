@@ -1,11 +1,260 @@
 import opentype from 'opentype.js';
 
 export type GoogleFontCategory = 'sans-serif' | 'serif' | 'display' | 'handwriting' | 'monospace';
+export type FontSource = 'google' | 'local';
 
 export interface GoogleFontEntry {
   family: string;
   category: GoogleFontCategory;
   weights: number[];
+  source?: FontSource;
+}
+
+interface BrowserFontData {
+  family: string;
+  fullName: string;
+  postscriptName: string;
+  style: string;
+  blob: () => Promise<Blob>;
+}
+
+declare global {
+  interface Window {
+    queryLocalFonts?: () => Promise<BrowserFontData[]>;
+  }
+}
+
+const SYSTEM_FONT_PROBES: Array<{ family: string; category: GoogleFontCategory; weights: number[] }> = [
+  // macOS & Apple
+  { family: 'SF Pro Display', category: 'sans-serif', weights: [300, 400, 500, 600, 700, 800, 900] },
+  { family: 'SF Pro Text', category: 'sans-serif', weights: [400, 500, 600, 700] },
+  { family: 'SF Mono', category: 'monospace', weights: [400, 500, 600, 700] },
+  { family: 'New York', category: 'serif', weights: [400, 500, 600, 700] },
+  { family: 'Helvetica Neue', category: 'sans-serif', weights: [300, 400, 500, 700, 800] },
+  { family: 'Helvetica', category: 'sans-serif', weights: [300, 400, 700] },
+  { family: 'Avenir Next', category: 'sans-serif', weights: [400, 500, 600, 700, 800] },
+  { family: 'Avenir', category: 'sans-serif', weights: [300, 400, 500, 700, 800] },
+  { family: 'Futura', category: 'sans-serif', weights: [400, 500, 700] },
+  { family: 'Gill Sans', category: 'sans-serif', weights: [300, 400, 600, 700] },
+  { family: 'Optima', category: 'sans-serif', weights: [400, 700] },
+  { family: 'Baskerville', category: 'serif', weights: [400, 600, 700] },
+  { family: 'Didot', category: 'serif', weights: [400, 700] },
+  { family: 'Palatino', category: 'serif', weights: [400, 700] },
+  { family: 'American Typewriter', category: 'serif', weights: [400, 600, 700] },
+  { family: 'Copperplate', category: 'display', weights: [400, 700] },
+  { family: 'Menlo', category: 'monospace', weights: [400, 700] },
+  { family: 'Monaco', category: 'monospace', weights: [400] },
+  // Windows & Cross-platform
+  { family: 'Segoe UI Variable', category: 'sans-serif', weights: [300, 400, 600, 700] },
+  { family: 'Segoe UI', category: 'sans-serif', weights: [300, 400, 600, 700] },
+  { family: 'Bahnschrift', category: 'sans-serif', weights: [300, 400, 600, 700] },
+  { family: 'Aptos', category: 'sans-serif', weights: [400, 600, 700] },
+  { family: 'Calibri', category: 'sans-serif', weights: [300, 400, 700] },
+  { family: 'Cambria', category: 'serif', weights: [400, 700] },
+  { family: 'Candara', category: 'sans-serif', weights: [400, 700] },
+  { family: 'Consolas', category: 'monospace', weights: [400, 700] },
+  { family: 'Cascadia Code', category: 'monospace', weights: [400, 600, 700] },
+  { family: 'Corbel', category: 'sans-serif', weights: [400, 700] },
+  { family: 'Franklin Gothic Medium', category: 'sans-serif', weights: [400, 700] },
+  { family: 'Garamond', category: 'serif', weights: [400, 700] },
+  { family: 'Georgia', category: 'serif', weights: [400, 700] },
+  { family: 'Impact', category: 'display', weights: [400] },
+  { family: 'Lucida Console', category: 'monospace', weights: [400] },
+  { family: 'Palatino Linotype', category: 'serif', weights: [400, 700] },
+  { family: 'Tahoma', category: 'sans-serif', weights: [400, 700] },
+  { family: 'Trebuchet MS', category: 'sans-serif', weights: [400, 700] },
+  { family: 'Verdana', category: 'sans-serif', weights: [400, 700] },
+  { family: 'Arial', category: 'sans-serif', weights: [400, 700, 900] },
+  { family: 'Arial Black', category: 'display', weights: [900] },
+  { family: 'Times New Roman', category: 'serif', weights: [400, 700] },
+  { family: 'Courier New', category: 'monospace', weights: [400, 700] },
+];
+
+const localFontDataMap = new Map<string, Array<{ weight: number; data: BrowserFontData }>>();
+const uploadedFontBuffers = new Map<string, ArrayBuffer>();
+const knownLocalFamilies = new Set<string>();
+
+function styleToWeight(style: string): number {
+  const s = style.toLowerCase();
+  if (s.includes('thin') || s.includes('hairline')) return 100;
+  if (s.includes('extralight') || s.includes('extra light') || s.includes('ultralight')) return 200;
+  if (s.includes('light')) return 300;
+  if (s.includes('medium')) return 500;
+  if (s.includes('semibold') || s.includes('semi bold') || s.includes('demibold') || s.includes('demi')) return 600;
+  if (s.includes('extrabold') || s.includes('extra bold') || s.includes('ultrabold') || s.includes('heavy')) return 800;
+  if (s.includes('black') || s.includes('ultra')) return 900;
+  if (s.includes('bold')) return 700;
+  return 400;
+}
+
+function guessLocalCategory(family: string): GoogleFontCategory {
+  const f = family.toLowerCase();
+  if (/(mono|code|consolas|menlo|monaco|courier|terminal)/.test(f)) return 'monospace';
+  if (/(serif|garamond|baskerville|didot|georgia|cambria|palatino|times|bodoni|caslon|new york|typewriter)/.test(f)) {
+    return 'serif';
+  }
+  if (/(script|hand|brush|cursive|snell|zapfino|chalk|marker|comic)/.test(f)) return 'handwriting';
+  if (/(impact|copperplate|display|poster|stencil|black|condensed|compressed|wide|extended)/.test(f)) {
+    return 'display';
+  }
+  return 'sans-serif';
+}
+
+export function isLocalFontFamily(family: string): boolean {
+  return knownLocalFamilies.has(family.trim().toLowerCase());
+}
+
+export function registerCustomLocalFamily(family: string): GoogleFontEntry {
+  const clean = family.trim();
+  knownLocalFamilies.add(clean.toLowerCase());
+  return {
+    family: clean,
+    category: guessLocalCategory(clean),
+    weights: [300, 400, 500, 600, 700, 800, 900],
+    source: 'local',
+  };
+}
+
+export function supportsQueryLocalFonts(): boolean {
+  return typeof window !== 'undefined' && typeof window.queryLocalFonts === 'function';
+}
+
+/**
+ * Detect genuinely installed macOS & Windows system fonts via Canvas 2D metric comparison
+ * (zero permissions required, works on Safari, Firefox, Chrome & Edge).
+ */
+export function detectInstalledSystemFonts(): GoogleFontEntry[] {
+  if (typeof document === 'undefined') return [];
+  const canvas = document.createElement('canvas');
+  const ctx = canvas.getContext('2d');
+  if (!ctx) return [];
+
+  const testString = 'mmmmmmmmmmlliWWWM0123456789';
+  const baseFamilies = ['monospace', 'sans-serif', 'serif'] as const;
+  const baseWidths = baseFamilies.map((base) => {
+    ctx.font = `72px ${base}`;
+    return ctx.measureText(testString).width;
+  });
+
+  const installed: GoogleFontEntry[] = [];
+  for (const probe of SYSTEM_FONT_PROBES) {
+    let matched = false;
+    for (let i = 0; i < baseFamilies.length; i++) {
+      ctx.font = `72px '${probe.family}', ${baseFamilies[i]}`;
+      if (Math.abs(ctx.measureText(testString).width - baseWidths[i]) > 0.4) {
+        matched = true;
+        break;
+      }
+    }
+    if (matched) {
+      knownLocalFamilies.add(probe.family.toLowerCase());
+      installed.push({ ...probe, source: 'local' });
+    }
+  }
+  return installed;
+}
+
+/**
+ * Query ALL fonts installed on macOS or Windows via the W3C Local Font Access API
+ * (`window.queryLocalFonts`). Caches FontData handles so vector SVG outlining also works.
+ */
+export async function queryAllLocalComputerFonts(): Promise<{
+  status: 'loaded' | 'unsupported' | 'denied';
+  fonts: GoogleFontEntry[];
+}> {
+  if (!supportsQueryLocalFonts()) {
+    return { status: 'unsupported', fonts: detectInstalledSystemFonts() };
+  }
+
+  try {
+    const rawList = await window.queryLocalFonts!();
+    const grouped = new Map<string, Set<number>>();
+
+    for (const item of rawList) {
+      const fam = (item.family || '').trim();
+      if (!fam || fam.startsWith('.')) continue; // skip hidden macOS internal '.' fonts
+      const w = styleToWeight(item.style || 'Regular');
+      knownLocalFamilies.add(fam.toLowerCase());
+
+      if (!grouped.has(fam)) grouped.set(fam, new Set<number>());
+      grouped.get(fam)!.add(w);
+
+      const key = fam.toLowerCase();
+      if (!localFontDataMap.has(key)) localFontDataMap.set(key, []);
+      localFontDataMap.get(key)!.push({ weight: w, data: item });
+    }
+
+    const fonts: GoogleFontEntry[] = Array.from(grouped.entries())
+      .map(([family, weightSet]) => ({
+        family,
+        category: guessLocalCategory(family),
+        weights: Array.from(weightSet).sort((a, b) => a - b),
+        source: 'local' as const,
+      }))
+      .sort((a, b) => a.family.localeCompare(b.family));
+
+    return { status: 'loaded', fonts };
+  } catch {
+    return { status: 'denied', fonts: detectInstalledSystemFonts() };
+  }
+}
+
+/**
+ * Import local .ttf / .otf / .woff / .woff2 font files directly from macOS or Windows disk
+ * (works on Safari, Firefox, Chrome & Edge) and register them both in CSS FontFace and opentype cache.
+ */
+export async function importLocalFontFiles(files: FileList | File[]): Promise<GoogleFontEntry[]> {
+  const list = Array.from(files);
+  const imported: GoogleFontEntry[] = [];
+
+  for (const file of list) {
+    try {
+      const buffer = await file.arrayBuffer();
+      let familyName = file.name.replace(/\.(ttf|otf|woff2?|ttc)$/i, '').replace(/[_-]+/g, ' ').trim();
+      let parsed: opentype.Font | null = null;
+
+      try {
+        parsed = opentype.parse(buffer.slice(0));
+        const namesObj = parsed.names as unknown as Record<string, Record<string, string> | undefined>;
+        const metaName =
+          namesObj?.preferredFamily?.en ||
+          namesObj?.fontFamily?.en ||
+          Object.values(namesObj?.fontFamily ?? {})[0];
+        if (typeof metaName === 'string' && metaName.trim().length > 0) {
+          familyName = metaName.trim();
+        }
+      } catch {
+        // woff2 or collection can still render via FontFace even if opentype.js cannot parse it directly
+      }
+
+      if (!familyName) continue;
+
+      if (typeof FontFace !== 'undefined' && typeof document !== 'undefined') {
+        const face = new FontFace(familyName, buffer.slice(0));
+        await face.load();
+        document.fonts.add(face);
+      }
+
+      const key = familyName.toLowerCase();
+      knownLocalFamilies.add(key);
+      uploadedFontBuffers.set(key, buffer);
+      if (parsed) {
+        parsedFontCache.set(`${familyName}:400`, parsed);
+        parsedFontCache.set(`${familyName}:700`, parsed);
+      }
+
+      imported.push({
+        family: familyName,
+        category: guessLocalCategory(familyName),
+        weights: [300, 400, 500, 600, 700, 800, 900],
+        source: 'local',
+      });
+    } catch {
+      // skip unreadable file
+    }
+  }
+
+  return imported;
 }
 
 export const CURATED_GOOGLE_FONTS: GoogleFontEntry[] = [
@@ -175,11 +424,11 @@ export async function loadGoogleFontsCatalog(): Promise<{
 
 const loadedFamilies = new Set<string>(['Outfit', 'JetBrains Mono']);
 
-/** Dynamically inject a Google Fonts stylesheet for a user-selected lockup family */
+/** Dynamically inject a Google Fonts stylesheet for a user-selected Google family (skips local computer fonts) */
 export function ensureGoogleFontLoaded(family: string, weights: number[] = [300, 400, 500, 600, 700, 800, 900]): void {
   if (typeof document === 'undefined' || !family) return;
   const key = family.trim();
-  if (!key || loadedFamilies.has(key)) return;
+  if (!key || loadedFamilies.has(key) || isLocalFontFamily(key)) return;
   loadedFamilies.add(key);
 
   const encoded = encodeURIComponent(key).replace(/%20/g, '+');
@@ -204,6 +453,44 @@ export async function loadOpentypeFont(family: string, weight = 700): Promise<op
   const cacheKey = `${family}:${weight}`;
   if (parsedFontCache.has(cacheKey)) {
     return parsedFontCache.get(cacheKey) ?? null;
+  }
+
+  const lower = family.trim().toLowerCase();
+
+  // 0a. Check directly imported local .ttf/.otf/.woff files
+  const uploadedBuf = uploadedFontBuffers.get(lower);
+  if (uploadedBuf) {
+    try {
+      const font = opentype.parse(uploadedBuf.slice(0));
+      parsedFontCache.set(cacheKey, font);
+      return font;
+    } catch {
+      // fall through
+    }
+  }
+
+  // 0b. Check system fonts loaded via window.queryLocalFonts() (macOS / Windows native SFNT blob!)
+  const localHandles = localFontDataMap.get(lower);
+  if (localHandles && localHandles.length > 0) {
+    const sorted = [...localHandles].sort(
+      (a, b) => Math.abs(a.weight - weight) - Math.abs(b.weight - weight),
+    );
+    for (const candidate of sorted) {
+      try {
+        const blob = await candidate.data.blob();
+        const buf = await blob.arrayBuffer();
+        const font = opentype.parse(buf);
+        parsedFontCache.set(cacheKey, font);
+        return font;
+      } catch {
+        // try next style variant
+      }
+    }
+  }
+
+  if (isLocalFontFamily(family)) {
+    parsedFontCache.set(cacheKey, null);
+    return null;
   }
 
   const slug = family.toLowerCase().trim().replace(/\s+/g, '-');

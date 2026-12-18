@@ -1,20 +1,29 @@
 interface BrandMarkProps {
   className?: string;
+  monochrome?: boolean;
 }
 
-/** Minimal geometric 4-cell modular mark inspired by calm Swiss/Nordic icon design */
-export function BrandMark({ className = 'w-6 h-6' }: BrandMarkProps) {
+/**
+ * Binksy Shape official geometric S mark.
+ * Built with 180° rotational symmetry from two tangent circular loops (R=65, r=19, constant 46u ribbon)
+ * and four strictly parallel 60° architectural cuts.
+ */
+export function BrandMark({ className = 'w-6 h-6', monochrome = false }: BrandMarkProps) {
   return (
     <svg
-      viewBox="0 0 28 28"
+      viewBox="0 0 256 256"
       fill="none"
       aria-hidden="true"
       className={className}
     >
-      <circle cx="8" cy="8" r="5" fill="#EA581D" />
-      <rect x="15" y="3" width="10" height="10" rx="5" fill="currentColor" fillOpacity="0.22" />
-      <rect x="3" y="15" width="10" height="10" rx="3.2" fill="currentColor" fillOpacity="0.22" />
-      <rect x="15" y="15" width="10" height="10" rx="3.2" fill="currentColor" />
+      <path
+        fill={monochrome ? 'currentColor' : '#EA581D'}
+        d="M 218 21 L 191.5 67 L 102 67 A 19 19 0 0 0 102 105 L 129.5 105 L 103 151 L 102 151 A 65 65 0 0 1 102 21 Z"
+      />
+      <path
+        fill="currentColor"
+        d="M 38 235 L 64.5 189 L 154 189 A 19 19 0 0 0 154 151 L 126.5 151 L 153 105 L 154 105 A 65 65 0 0 1 154 235 Z"
+      />
     </svg>
   );
 }

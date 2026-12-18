@@ -1,6 +1,12 @@
-import type { ExportOptions, LockupRatioPreset, ProjectDocument } from '@/types/project';
+import type {
+  ExportOptions,
+  LockupConfig,
+  LockupRatioPreset,
+  LockupVariant,
+  ProjectDocument,
+} from '@/types/project';
 import { ARTBOARD_SIZE, roundN } from './geometry';
-import { loadOpentypeFont, textToSvgOutlinePath } from './googleFonts';
+import { isLocalFontFamily, loadOpentypeFont, textToSvgOutlinePath } from './googleFonts';
 import {
   buildPerspectiveHomography,
   isPerspectiveActive,
@@ -8,6 +14,7 @@ import {
   type BBox2D,
 } from './perspective';
 import { buildUnifiedShapePath, curveToSvgPath, type PlanarGraph } from './planarBuilder';
+import { buildZipArchive, type ZipFileEntry } from './zipBuilder';
 
 export interface RatioDimensions {
   width: number;
@@ -32,10 +39,20 @@ export interface ComputedLockupLayout {
   symbolSize: number;
   textAnchorX: number;
   nameY: number;
+  nameLines: string[];
+  nameLineHeight: number;
   baselineX: number;
   baselineY: number;
+  baselineLines: string[];
+  baselineLineHeight: number;
   svgTextAnchor: 'start' | 'middle' | 'end';
   align: 'start' | 'center' | 'end';
+}
+
+export function splitDisplayLines(text: string, uppercase: boolean): string[] {
+  const formatted = uppercase ? text.toUpperCase() : text;
+  const lines = formatted.split(/\r?\n/);
+  return lines.length > 0 ? lines : [''];
 }
 
 /** Raw unwarped bounding box of active sculpted shapes on the flat grid */
@@ -148,23 +165,68 @@ export function buildSymbolPaths(
   return buildSymbolGeometry(project, graph, applyPerspective).paths;
 }
 
-export function computeLockupLayout(project: ProjectDocument): ComputedLockupLayout {
-  const { lockup } = project;
+export function computeLockupLayout(
+  project: ProjectDocument,
+  overrideLockup?: LockupConfig,
+): ComputedLockupLayout {
+  const lockup = overrideLockup ?? project.lockup;
   const ratio = LOCKUP_RATIO_PRESETS[lockup.ratioPreset] ?? LOCKUP_RATIO_PRESETS['1:1.618'];
   const frameW = ratio.width;
   const frameH = ratio.height;
   const baseUnit = Math.min(frameW, frameH);
   const symbolSize = Math.round(baseUnit * 0.34 * lockup.symbolScale);
   const gap = lockup.gap;
+
+  const hasName = lockup.brandName.text.trim().length > 0;
   const hasBaseline = lockup.showBaseline && lockup.baseline.text.trim().length > 0;
   const nameSize = lockup.brandName.fontSize;
   const baseSize = lockup.baseline.fontSize;
-  const estimatedNameWidth = Math.max(
-    120,
-    lockup.brandName.text.length * nameSize * 0.62 +
-      Math.max(0, lockup.brandName.text.length - 1) * lockup.brandName.letterSpacing,
-  );
-  const textBlockH = hasBaseline ? nameSize + lockup.baselineGap + baseSize : nameSize;
+  const nameLineHeight = Math.round(nameSize * (lockup.brandName.lineHeight ?? 1.08));
+  const baselineLineHeight = Math.round(baseSize * (lockup.baseline.lineHeight ?? 1.25));
+
+  const nameLines = hasName
+    ? splitDisplayLines(lockup.brandName.text, lockup.brandName.uppercase)
+    : [];
+  const baselineLines = hasBaseline
+    ? splitDisplayLines(lockup.baseline.text, lockup.baseline.uppercase)
+    : [];
+
+  const maxNameLineW =
+    nameLines.length > 0
+      ? Math.max(
+          120,
+          ...nameLines.map(
+            (line) =>
+              line.length * nameSize * 0.62 +
+              Math.max(0, line.length - 1) * lockup.brandName.letterSpacing,
+          ),
+        )
+      : 0;
+  const maxBaseLineW =
+    baselineLines.length > 0
+      ? Math.max(
+          80,
+          ...baselineLines.map(
+            (line) =>
+              line.length * baseSize * 0.6 +
+              Math.max(0, line.length - 1) * lockup.baseline.letterSpacing,
+          ),
+        )
+      : 0;
+  const estimatedTextWidth = Math.max(120, maxNameLineW, maxBaseLineW);
+
+  const nameBlockH = hasName ? nameSize + Math.max(0, nameLines.length - 1) * nameLineHeight : 0;
+  const baseBlockH = hasBaseline
+    ? baseSize + Math.max(0, baselineLines.length - 1) * baselineLineHeight
+    : 0;
+  const textBlockH =
+    hasName && hasBaseline
+      ? nameBlockH + lockup.baselineGap + baseBlockH
+      : hasName
+        ? nameBlockH
+        : hasBaseline
+          ? baseBlockH
+          : nameSize;
 
   let symbolX = frameW / 2 - symbolSize / 2;
   let symbolY = frameH / 2 - symbolSize / 2;
@@ -174,21 +236,21 @@ export function computeLockupLayout(project: ProjectDocument): ComputedLockupLay
   let align: 'start' | 'center' | 'end' = 'center';
 
   if (lockup.placement === 'right') {
-    const totalW = symbolSize + gap + estimatedNameWidth;
+    const totalW = symbolSize + gap + estimatedTextWidth;
     const startX = (frameW - totalW) / 2;
     symbolX = startX;
     symbolY = frameH / 2 - symbolSize / 2;
     textAnchorX = startX + symbolSize + gap;
-    nameY = frameH / 2 - textBlockH / 2 + nameSize * 0.82;
+    nameY = frameH / 2 - textBlockH / 2 + (hasName ? nameSize * 0.82 : 0);
     svgTextAnchor = 'start';
     align = 'start';
   } else if (lockup.placement === 'left') {
-    const totalW = symbolSize + gap + estimatedNameWidth;
+    const totalW = symbolSize + gap + estimatedTextWidth;
     const startX = (frameW - totalW) / 2;
-    symbolX = startX + estimatedNameWidth + gap;
+    symbolX = startX + estimatedTextWidth + gap;
     symbolY = frameH / 2 - symbolSize / 2;
-    textAnchorX = startX + estimatedNameWidth;
-    nameY = frameH / 2 - textBlockH / 2 + nameSize * 0.82;
+    textAnchorX = startX + estimatedTextWidth;
+    nameY = frameH / 2 - textBlockH / 2 + (hasName ? nameSize * 0.82 : 0);
     svgTextAnchor = 'end';
     align = 'end';
   } else if (lockup.placement === 'bottom') {
@@ -197,14 +259,14 @@ export function computeLockupLayout(project: ProjectDocument): ComputedLockupLay
     symbolX = frameW / 2 - symbolSize / 2;
     symbolY = startY;
     textAnchorX = frameW / 2;
-    nameY = startY + symbolSize + gap + nameSize * 0.85;
+    nameY = startY + symbolSize + gap + (hasName ? nameSize * 0.85 : 0);
     svgTextAnchor = 'middle';
     align = 'center';
   } else {
     const totalH = symbolSize + gap + textBlockH;
     const startY = (frameH - totalH) / 2;
     textAnchorX = frameW / 2;
-    nameY = startY + nameSize * 0.85;
+    nameY = startY + (hasName ? nameSize * 0.85 : 0);
     symbolX = frameW / 2 - symbolSize / 2;
     symbolY = startY + textBlockH + gap;
     svgTextAnchor = 'middle';
@@ -213,8 +275,11 @@ export function computeLockupLayout(project: ProjectDocument): ComputedLockupLay
 
   const finalTextX = textAnchorX + lockup.textOffsetX;
   const finalNameY = nameY + lockup.textOffsetY;
+  const lastNameLineY = finalNameY + Math.max(0, nameLines.length - 1) * nameLineHeight;
   const baselineX = finalTextX + lockup.baselineOffsetX;
-  const baselineY = finalNameY + lockup.baselineGap + baseSize + lockup.baselineOffsetY;
+  const baselineY = hasName
+    ? lastNameLineY + lockup.baselineGap + baseSize + lockup.baselineOffsetY
+    : finalNameY + lockup.baselineGap + baseSize * 0.85 + lockup.baselineOffsetY;
 
   return {
     frameW,
@@ -224,8 +289,12 @@ export function computeLockupLayout(project: ProjectDocument): ComputedLockupLay
     symbolSize: roundN(symbolSize),
     textAnchorX: roundN(finalTextX),
     nameY: roundN(finalNameY),
+    nameLines,
+    nameLineHeight,
     baselineX: roundN(baselineX),
     baselineY: roundN(baselineY),
+    baselineLines,
+    baselineLineHeight,
     svgTextAnchor,
     align,
   };
@@ -255,13 +324,91 @@ function resolveBgColor(options: ExportOptions, fallbackBg?: string): string | n
   }
 }
 
+function buildMultilineSvgText(
+  lines: string[],
+  x: number,
+  y: number,
+  lineHeight: number,
+  svgTextAnchor: 'start' | 'middle' | 'end',
+  fontFamily: string,
+  fontWeight: number,
+  fontSize: number,
+  letterSpacing: number,
+  fill: string,
+): string {
+  if (lines.length === 0) return '';
+  if (lines.length === 1) {
+    return `    <text x="${x}" y="${y}" text-anchor="${svgTextAnchor}" font-family="'${escapeXml(fontFamily)}', sans-serif" font-weight="${fontWeight}" font-size="${fontSize}" letter-spacing="${letterSpacing}" fill="${fill}">${escapeXml(lines[0])}</text>\n`;
+  }
+  const tspans = lines
+    .map(
+      (line, idx) =>
+        `<tspan x="${x}" dy="${idx === 0 ? 0 : lineHeight}">${escapeXml(line.length > 0 ? line : '\u00A0')}</tspan>`,
+    )
+    .join('');
+  return `    <text x="${x}" y="${y}" text-anchor="${svgTextAnchor}" font-family="'${escapeXml(fontFamily)}', sans-serif" font-weight="${fontWeight}" font-size="${fontSize}" letter-spacing="${letterSpacing}" fill="${fill}">${tspans}</text>\n`;
+}
+
+/** Resolve the list of lockup variants to include in a multi-variant pack export */
+export function resolveExportPackVariants(project: ProjectDocument): LockupVariant[] {
+  const saved = Array.isArray(project.lockupVariants) ? project.lockupVariants : [];
+  if (saved.length > 0) {
+    return saved;
+  }
+  const now = new Date().toISOString();
+  const base = project.lockup;
+  return [
+    {
+      id: 'pack-active',
+      name: base.placement === 'bottom' ? 'Empilé (Dessous)' : base.placement === 'left' ? 'Gauche' : base.placement === 'top' ? 'Dessus' : 'Horizontal (Droite)',
+      createdAt: now,
+      config: JSON.parse(JSON.stringify(base)),
+    },
+    ...(base.placement !== 'bottom'
+      ? [
+          {
+            id: 'pack-stacked',
+            name: 'Empilé (Dessous)',
+            createdAt: now,
+            config: {
+              ...JSON.parse(JSON.stringify(base)),
+              placement: 'bottom' as const,
+              ratioPreset: '1:1' as const,
+              textOffsetX: 0,
+              textOffsetY: 0,
+              baselineOffsetX: 0,
+              baselineOffsetY: 0,
+            },
+          },
+        ]
+      : [
+          {
+            id: 'pack-horizontal',
+            name: 'Horizontal (Droite)',
+            createdAt: now,
+            config: {
+              ...JSON.parse(JSON.stringify(base)),
+              placement: 'right' as const,
+              ratioPreset: '16:9' as const,
+              textOffsetX: 0,
+              textOffsetY: 0,
+              baselineOffsetX: 0,
+              baselineOffsetY: 0,
+            },
+          },
+        ]),
+  ];
+}
+
 /** Generate a clean, Illustrator-ready SVG string for any export target */
 export async function generateExportSvg(
   project: ProjectDocument,
   graph: PlanarGraph,
   options: ExportOptions,
+  overrideLockup?: LockupConfig,
 ): Promise<{ svg: string; width: number; height: number; outlinedFallback?: boolean }> {
-  const bgColor = resolveBgColor(options, project.lockup.backgroundColor);
+  const effectiveLockup = overrideLockup ?? project.lockup;
+  const bgColor = resolveBgColor(options, effectiveLockup.backgroundColor);
   const { paths: symbolPaths, bbox } = buildSymbolGeometry(project, graph, true);
 
   // 1. GRID ONLY
@@ -369,9 +516,9 @@ ${anchorDots}
     return { svg, width: w, height: h };
   }
 
-  // 4. FULL LOCKUP (SYMBOL + BRAND NAME + BASELINE)
-  const layout = computeLockupLayout(project);
-  const { lockup } = project;
+  // 4. FULL LOCKUP (SYMBOL + BRAND NAME + BASELINE, WITH FULL MULTILINE SUPPORT)
+  const layout = computeLockupLayout(project, effectiveLockup);
+  const lockup = effectiveLockup;
   const symScale = layout.symbolSize / Math.max(bbox.width, bbox.height, 1);
   const symCenterOffsetX = (layout.symbolSize - bbox.width * symScale) / 2;
   const symCenterOffsetY = (layout.symbolSize - bbox.height * symScale) / 2;
@@ -385,74 +532,142 @@ ${anchorDots}
     )
     .join('\n');
 
-  const nameDisplay = lockup.brandName.uppercase
-    ? lockup.brandName.text.toUpperCase()
-    : lockup.brandName.text;
-  const baseDisplay = lockup.baseline.uppercase
-    ? lockup.baseline.text.toUpperCase()
-    : lockup.baseline.text;
-  const showBase = lockup.showBaseline && baseDisplay.trim().length > 0;
+  const showName = layout.nameLines.length > 0;
+  const showBase = layout.baselineLines.length > 0;
 
   let textXml = '';
   let defsXml = '';
   let outlinedFallback = false;
 
   if (options.svgTextMode === 'outlines') {
-    const nameFont = await loadOpentypeFont(lockup.brandName.fontFamily, lockup.brandName.fontWeight);
+    const nameFont = showName
+      ? await loadOpentypeFont(lockup.brandName.fontFamily, lockup.brandName.fontWeight)
+      : null;
     const baseFont = showBase
       ? await loadOpentypeFont(lockup.baseline.fontFamily, lockup.baseline.fontWeight)
       : null;
 
-    if (nameFont) {
-      const nameOutline = textToSvgOutlinePath(
-        nameFont,
-        nameDisplay,
-        lockup.brandName.fontSize,
-        lockup.brandName.letterSpacing,
-        layout.textAnchorX,
-        layout.nameY,
-        layout.align,
-      );
-      textXml += `    <path id="brand-name-outlines" d="${nameOutline.d}" fill="${lockup.brandName.color}" />\n`;
-    } else {
-      outlinedFallback = true;
-      textXml += `    <text x="${layout.textAnchorX}" y="${layout.nameY}" text-anchor="${layout.svgTextAnchor}" font-family="'${escapeXml(lockup.brandName.fontFamily)}', sans-serif" font-weight="${lockup.brandName.fontWeight}" font-size="${lockup.brandName.fontSize}" letter-spacing="${lockup.brandName.letterSpacing}" fill="${lockup.brandName.color}">${escapeXml(nameDisplay)}</text>\n`;
+    if (showName) {
+      if (nameFont) {
+        const linePaths = layout.nameLines
+          .map((line, idx) =>
+            line.trim().length === 0
+              ? ''
+              : textToSvgOutlinePath(
+                  nameFont,
+                  line,
+                  lockup.brandName.fontSize,
+                  lockup.brandName.letterSpacing,
+                  layout.textAnchorX,
+                  layout.nameY + idx * layout.nameLineHeight,
+                  layout.align,
+                ).d,
+          )
+          .filter(Boolean)
+          .join(' ');
+        if (linePaths) {
+          textXml += `    <path id="brand-name-outlines" d="${linePaths}" fill="${lockup.brandName.color}" />\n`;
+        }
+      } else {
+        outlinedFallback = true;
+        textXml += buildMultilineSvgText(
+          layout.nameLines,
+          layout.textAnchorX,
+          layout.nameY,
+          layout.nameLineHeight,
+          layout.svgTextAnchor,
+          lockup.brandName.fontFamily,
+          lockup.brandName.fontWeight,
+          lockup.brandName.fontSize,
+          lockup.brandName.letterSpacing,
+          lockup.brandName.color,
+        );
+      }
     }
 
     if (showBase) {
       if (baseFont) {
-        const baseOutline = textToSvgOutlinePath(
-          baseFont,
-          baseDisplay,
-          lockup.baseline.fontSize,
-          lockup.baseline.letterSpacing,
-          layout.baselineX,
-          layout.baselineY,
-          layout.align,
-        );
-        textXml += `    <path id="baseline-outlines" d="${baseOutline.d}" fill="${lockup.baseline.color}" />\n`;
+        const linePaths = layout.baselineLines
+          .map((line, idx) =>
+            line.trim().length === 0
+              ? ''
+              : textToSvgOutlinePath(
+                  baseFont,
+                  line,
+                  lockup.baseline.fontSize,
+                  lockup.baseline.letterSpacing,
+                  layout.baselineX,
+                  layout.baselineY + idx * layout.baselineLineHeight,
+                  layout.align,
+                ).d,
+          )
+          .filter(Boolean)
+          .join(' ');
+        if (linePaths) {
+          textXml += `    <path id="baseline-outlines" d="${linePaths}" fill="${lockup.baseline.color}" />\n`;
+        }
       } else {
         outlinedFallback = true;
-        textXml += `    <text x="${layout.baselineX}" y="${layout.baselineY}" text-anchor="${layout.svgTextAnchor}" font-family="'${escapeXml(lockup.baseline.fontFamily)}', sans-serif" font-weight="${lockup.baseline.fontWeight}" font-size="${lockup.baseline.fontSize}" letter-spacing="${lockup.baseline.letterSpacing}" fill="${lockup.baseline.color}">${escapeXml(baseDisplay)}</text>\n`;
+        textXml += buildMultilineSvgText(
+          layout.baselineLines,
+          layout.baselineX,
+          layout.baselineY,
+          layout.baselineLineHeight,
+          layout.svgTextAnchor,
+          lockup.baseline.fontFamily,
+          lockup.baseline.fontWeight,
+          lockup.baseline.fontSize,
+          lockup.baseline.letterSpacing,
+          lockup.baseline.color,
+        );
       }
     }
   } else {
-    const families = new Set<string>([
-      `${encodeURIComponent(lockup.brandName.fontFamily).replace(/%20/g, '+')}:wght@${lockup.brandName.fontWeight}`,
-    ]);
-    if (showBase) {
+    const families = new Set<string>();
+    if (showName && !isLocalFontFamily(lockup.brandName.fontFamily)) {
+      families.add(
+        `${encodeURIComponent(lockup.brandName.fontFamily).replace(/%20/g, '+')}:wght@${lockup.brandName.fontWeight}`,
+      );
+    }
+    if (showBase && !isLocalFontFamily(lockup.baseline.fontFamily)) {
       families.add(
         `${encodeURIComponent(lockup.baseline.fontFamily).replace(/%20/g, '+')}:wght@${lockup.baseline.fontWeight}`,
       );
     }
-    const importUrl = `https://fonts.googleapis.com/css2?${Array.from(families)
-      .map((f) => `family=${f}`)
-      .join('&')}&amp;display=swap`;
-    defsXml = `  <defs>\n    <style>@import url('${importUrl}');</style>\n  </defs>\n`;
+    if (families.size > 0) {
+      const importUrl = `https://fonts.googleapis.com/css2?${Array.from(families)
+        .map((f) => `family=${f}`)
+        .join('&')}&amp;display=swap`;
+      defsXml = `  <defs>\n    <style>@import url('${importUrl}');</style>\n  </defs>\n`;
+    }
 
-    textXml += `    <text x="${layout.textAnchorX}" y="${layout.nameY}" text-anchor="${layout.svgTextAnchor}" font-family="'${escapeXml(lockup.brandName.fontFamily)}', sans-serif" font-weight="${lockup.brandName.fontWeight}" font-size="${lockup.brandName.fontSize}" letter-spacing="${lockup.brandName.letterSpacing}" fill="${lockup.brandName.color}">${escapeXml(nameDisplay)}</text>\n`;
+    if (showName) {
+      textXml += buildMultilineSvgText(
+        layout.nameLines,
+        layout.textAnchorX,
+        layout.nameY,
+        layout.nameLineHeight,
+        layout.svgTextAnchor,
+        lockup.brandName.fontFamily,
+        lockup.brandName.fontWeight,
+        lockup.brandName.fontSize,
+        lockup.brandName.letterSpacing,
+        lockup.brandName.color,
+      );
+    }
     if (showBase) {
-      textXml += `    <text x="${layout.baselineX}" y="${layout.baselineY}" text-anchor="${layout.svgTextAnchor}" font-family="'${escapeXml(lockup.baseline.fontFamily)}', sans-serif" font-weight="${lockup.baseline.fontWeight}" font-size="${lockup.baseline.fontSize}" letter-spacing="${lockup.baseline.letterSpacing}" fill="${lockup.baseline.color}">${escapeXml(baseDisplay)}</text>\n`;
+      textXml += buildMultilineSvgText(
+        layout.baselineLines,
+        layout.baselineX,
+        layout.baselineY,
+        layout.baselineLineHeight,
+        layout.svgTextAnchor,
+        lockup.baseline.fontFamily,
+        lockup.baseline.fontWeight,
+        lockup.baseline.fontSize,
+        lockup.baseline.letterSpacing,
+        lockup.baseline.color,
+      );
     }
   }
 
@@ -469,6 +684,85 @@ ${textXml}  </g>
 </svg>`;
 
   return { svg, width: layout.frameW, height: layout.frameH, outlinedFallback };
+}
+
+function slugifyName(str: string, fallback = 'item'): string {
+  const s = str
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-|-$/g, '');
+  return s || fallback;
+}
+
+/** Export the symbol + all lockup variants as a single clean .zip archive (SVG, PNG, or JPEG) */
+export async function buildLockupPackZip(
+  project: ProjectDocument,
+  graph: PlanarGraph,
+  options: ExportOptions,
+): Promise<{ blob: Blob; fileCount: number }> {
+  const encoder = new TextEncoder();
+  const entries: ZipFileEntry[] = [];
+  const baseSlug = slugifyName(project.name, 'binksy-logo');
+  const ext = options.format === 'jpeg' ? 'jpg' : options.format;
+  const bgFallback =
+    options.background === 'dark'
+      ? '#141518'
+      : options.background === 'custom'
+        ? options.customBackground
+        : '#FFFFFF';
+
+  const packFile = async (filename: string, svg: string, width: number, height: number) => {
+    if (options.format === 'svg') {
+      entries.push({ name: filename, data: encoder.encode(svg) });
+    } else {
+      const blob = await rasterizeSvg(
+        svg,
+        width,
+        height,
+        options.format,
+        options.scale,
+        options.jpegQuality,
+        bgFallback,
+      );
+      const buf = new Uint8Array(await blob.arrayBuffer());
+      entries.push({ name: filename, data: buf });
+    }
+  };
+
+  // 00: Symbol alone (if shapes exist)
+  if (project.shapes.length > 0) {
+    const symRes = await generateExportSvg(project, graph, { ...options, target: 'symbol' });
+    await packFile(`00-${baseSlug}-symbole.${ext}`, symRes.svg, symRes.width, symRes.height);
+  }
+
+  // 01..N: Every Lockup variant
+  const variants = resolveExportPackVariants(project);
+  const usedNames = new Set<string>();
+  for (let i = 0; i < variants.length; i++) {
+    const v = variants[i];
+    const idx = String(i + 1).padStart(2, '0');
+    let vSlug = slugifyName(v.name, `variante-${idx}`);
+    if (usedNames.has(vSlug)) vSlug = `${vSlug}-${idx}`;
+    usedNames.add(vSlug);
+
+    const res = await generateExportSvg(
+      project,
+      graph,
+      { ...options, target: 'fullLogo' },
+      v.config,
+    );
+    await packFile(`${idx}-${baseSlug}-${vSlug}.${ext}`, res.svg, res.width, res.height);
+  }
+
+  const zipBytes = buildZipArchive(entries);
+  const copy = new Uint8Array(zipBytes.length);
+  copy.set(zipBytes);
+  return {
+    blob: new Blob([copy.buffer], { type: 'application/zip' }),
+    fileCount: entries.length,
+  };
 }
 
 /** Rasterize an SVG string to PNG or JPEG Blob at target scale (capped cleanly at 4096px max edge) */

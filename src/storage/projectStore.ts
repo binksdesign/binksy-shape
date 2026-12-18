@@ -1,4 +1,9 @@
-import type { CustomGridPreset, LockupConfig, ProjectDocument } from '@/types/project';
+import type {
+  CustomGridPreset,
+  LockupConfig,
+  LockupVariant,
+  ProjectDocument,
+} from '@/types/project';
 import { createGridConfig, generateGridCurves, getPresetById } from '@/engine/grids';
 import { createDefaultPerspective } from '@/engine/perspective';
 import { buildPlanarGraph, hitTestFace } from '@/engine/planarBuilder';
@@ -35,6 +40,7 @@ export function createDefaultLockup(name = 'SOLARIS'): LockupConfig {
       fontWeight: 600,
       fontSize: 88,
       letterSpacing: -2,
+      lineHeight: 1.06,
       uppercase: true,
       color: '#141518',
     },
@@ -44,6 +50,7 @@ export function createDefaultLockup(name = 'SOLARIS'): LockupConfig {
       fontWeight: 400,
       fontSize: 20,
       letterSpacing: 5,
+      lineHeight: 1.25,
       uppercase: true,
       color: '#7F828A',
     },
@@ -92,6 +99,18 @@ export function normalizeProjectDocument(raw: Partial<ProjectDocument>): Project
           baseline: { ...base.lockup.baseline, ...(raw.lockup.baseline ?? {}) },
         }
       : base.lockup,
+    lockupVariants: Array.isArray(raw.lockupVariants)
+      ? raw.lockupVariants.map((v: LockupVariant) => ({
+          ...v,
+          config: {
+            ...base.lockup,
+            ...(v.config ?? {}),
+            brandName: { ...base.lockup.brandName, ...(v.config?.brandName ?? {}) },
+            baseline: { ...base.lockup.baseline, ...(v.config?.baseline ?? {}) },
+          },
+        }))
+      : [],
+    activeLockupVariantId: raw.activeLockupVariantId ?? null,
   };
 }
 
@@ -159,6 +178,8 @@ export function createProjectDocument(
     portfolioMode: false,
     reference: null,
     lockup: createDefaultLockup(name.toUpperCase().slice(0, 18) || 'BINKSY'),
+    lockupVariants: [],
+    activeLockupVariantId: null,
     snapshots: [],
   };
 }

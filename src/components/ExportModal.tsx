@@ -1,5 +1,5 @@
-import { useEffect, useState } from 'react';
-import { Check, Copy, DownloadSimple, X } from '@phosphor-icons/react';
+import { useEffect, useMemo, useState } from 'react';
+import { Check, Copy, DownloadSimple, Package, X } from '@phosphor-icons/react';
 import type {
   ExportFormat,
   ExportOptions,
@@ -9,7 +9,13 @@ import type {
   StudioStage,
 } from '@/types/project';
 import { TRANSLATIONS } from '@/i18n/translations';
-import { generateExportSvg, rasterizeSvg, triggerFileDownload } from '@/engine/exportEngine';
+import {
+  buildLockupPackZip,
+  generateExportSvg,
+  rasterizeSvg,
+  resolveExportPackVariants,
+  triggerFileDownload,
+} from '@/engine/exportEngine';
 import type { PlanarGraph } from '@/engine/planarBuilder';
 import { arcadeSynth } from '@/audio/arcadeSynth';
 import { Tooltip } from './Tooltip';
@@ -18,15 +24,24 @@ interface ExportModalProps {
   open: boolean;
   language: Language;
   stage: StudioStage;
+  initialTarget?: ExportTarget | null;
   project: ProjectDocument;
   graph: PlanarGraph;
   onClose: () => void;
+}
+
+interface PackPreviewItem {
+  id: string;
+  name: string;
+  ratio: string;
+  svg: string;
 }
 
 export function ExportModal({
   open,
   language,
   stage,
+  initialTarget = null,
   project,
   graph,
   onClose,
@@ -46,41 +61,81 @@ export function ExportModal({
 
   const [previewSvg, setPreviewSvg] = useState('');
   const [previewDims, setPreviewDims] = useState({ width: 1000, height: 1000 });
+  const [packPreviews, setPackPreviews] = useState<PackPreviewItem[]>([]);
   const [busy, setBusy] = useState(false);
   const [copied, setCopied] = useState(false);
+
+  const packVariants = useMemo(() => resolveExportPackVariants(project), [project]);
+  const packFileCount = packVariants.length + (project.shapes.length > 0 ? 1 : 0);
 
   useEffect(() => {
     if (!open) return;
     setOptions((prev) => ({
       ...prev,
-      target: stage === 'lockup' ? 'fullLogo' : project.shapes.length > 0 ? 'symbol' : 'grid',
+      target:
+        initialTarget ??
+        (stage === 'lockup' ? 'fullLogo' : project.shapes.length > 0 ? 'symbol' : 'grid'),
     }));
-  }, [open, stage, project.shapes.length]);
+  }, [open, stage, initialTarget, project.shapes.length]);
 
   useEffect(() => {
     if (!open) return;
     let cancelled = false;
-    generateExportSvg(project, graph, { ...options, svgTextMode: 'editable' }).then((res) => {
-      if (cancelled) return;
-      setPreviewSvg(res.svg);
-      setPreviewDims({ width: res.width, height: res.height });
-    });
+
+    if (options.target === 'lockupPack') {
+      Promise.all(
+        packVariants.slice(0, 6).map(async (v) => {
+          const res = await generateExportSvg(
+            project,
+            graph,
+            { ...options, target: 'fullLogo', svgTextMode: 'editable' },
+            v.config,
+          );
+          return {
+            id: v.id,
+            name: v.name,
+            ratio: v.config.ratioPreset,
+            svg: res.svg,
+          };
+        }),
+      ).then((items) => {
+        if (!cancelled) setPackPreviews(items);
+      });
+    } else {
+      generateExportSvg(project, graph, { ...options, svgTextMode: 'editable' }).then((res) => {
+        if (cancelled) return;
+        setPreviewSvg(res.svg);
+        setPreviewDims({ width: res.width, height: res.height });
+      });
+    }
+
     return () => {
       cancelled = true;
     };
-  }, [open, project, graph, options]);
+  }, [open, project, graph, options, packVariants]);
 
   if (!open) return null;
 
-  const slug =
-    `${project.name}-${options.target}`
+  const baseSlug =
+    project.name
+      .normalize('NFD')
+      .replace(/[\u0300-\u036f]/g, '')
       .toLowerCase()
       .replace(/[^a-z0-9]+/g, '-')
       .replace(/^-|-$/g, '') || 'binksy-shape';
 
+  const slug = `${baseSlug}-${options.target}`;
+
   const handleDownload = async () => {
     setBusy(true);
     try {
+      if (options.target === 'lockupPack') {
+        const { blob } = await buildLockupPackZip(project, graph, options);
+        triggerFileDownload(blob, `${baseSlug}-pack-lockups-${options.format}.zip`);
+        arcadeSynth.playExport();
+        return;
+      }
+
       const res = await generateExportSvg(project, graph, options);
       if (options.format === 'svg') {
         const blob = new Blob([res.svg], { type: 'image/svg+xml;charset=utf-8' });
@@ -125,7 +180,7 @@ export function ExportModal({
     }
   };
 
-  const targets: ExportTarget[] = ['grid', 'symbol', 'fullLogo', 'portfolio'];
+  const singleTargets: ExportTarget[] = ['grid', 'symbol', 'fullLogo', 'portfolio'];
   const formats: ExportFormat[] = ['svg', 'png', 'jpeg'];
 
   return (
@@ -134,7 +189,7 @@ export function ExportModal({
       onClick={onClose}
     >
       <div
-        className="w-full max-w-[860px] max-h-[86dvh] rounded-[28px] surface-modal text-[var(--ink)] flex flex-col overflow-hidden"
+        className="w-full max-w-[880px] max-h-[88dvh] rounded-[28px] surface-modal text-[var(--ink)] flex flex-col overflow-hidden"
         onClick={(e) => e.stopPropagation()}
       >
         <div className="px-6 pt-6 pb-4 flex items-center justify-between">
@@ -166,17 +221,39 @@ export function ExportModal({
                 backgroundPosition: '0 0, 0 10px, 10px -10px, -10px 0px',
               }}
             >
-              {previewSvg && (
-                <div
-                  className="w-full h-full flex items-center justify-center [&>svg]:max-w-full [&>svg]:max-h-full [&>svg]:w-auto [&>svg]:h-auto"
-                  dangerouslySetInnerHTML={{ __html: previewSvg }}
-                />
+              {options.target === 'lockupPack' ? (
+                <div className="w-full h-full grid grid-cols-2 gap-3 overflow-y-auto p-1">
+                  {packPreviews.map((item) => (
+                    <div
+                      key={item.id}
+                      className="rounded-[16px] bg-[var(--surface)]/95 p-2.5 flex flex-col justify-between shadow-xs min-h-[110px]"
+                    >
+                      <div
+                        className="flex-1 flex items-center justify-center overflow-hidden [&>svg]:max-w-full [&>svg]:max-h-[82px] [&>svg]:w-auto [&>svg]:h-auto"
+                        dangerouslySetInnerHTML={{ __html: item.svg }}
+                      />
+                      <div className="mt-1.5 flex items-center justify-between gap-2 text-[10.5px]">
+                        <span className="font-medium text-[var(--ink)] truncate">{item.name}</span>
+                        <span className="num-tabular text-[var(--ink-muted)] shrink-0">{item.ratio}</span>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              ) : (
+                previewSvg && (
+                  <div
+                    className="w-full h-full flex items-center justify-center [&>svg]:max-w-full [&>svg]:max-h-full [&>svg]:w-auto [&>svg]:h-auto"
+                    dangerouslySetInnerHTML={{ __html: previewSvg }}
+                  />
+                )
               )}
             </div>
             <p className="mt-3 num-tabular text-[12px] text-[var(--ink-muted)]">
-              {Math.round(previewDims.width * (options.format === 'svg' ? 1 : options.scale))} ×{' '}
-              {Math.round(previewDims.height * (options.format === 'svg' ? 1 : options.scale))} px ·{' '}
-              {options.format.toUpperCase()}
+              {options.target === 'lockupPack'
+                ? language === 'fr'
+                  ? `Archive ZIP · ${packFileCount} fichiers (${options.format.toUpperCase()})`
+                  : `ZIP Archive · ${packFileCount} files (${options.format.toUpperCase()})`
+                : `${Math.round(previewDims.width * (options.format === 'svg' ? 1 : options.scale))} × ${Math.round(previewDims.height * (options.format === 'svg' ? 1 : options.scale))} px · ${options.format.toUpperCase()}`}
             </p>
           </div>
 
@@ -185,7 +262,7 @@ export function ExportModal({
             <div>
               <p className="text-[12px] text-[var(--ink-muted)] mb-2">{t.studio.exportModal.target}</p>
               <div className="grid grid-cols-2 gap-1.5">
-                {targets.map((tgt) => (
+                {singleTargets.map((tgt) => (
                   <button
                     key={tgt}
                     type="button"
@@ -203,6 +280,32 @@ export function ExportModal({
                   </button>
                 ))}
               </div>
+              <button
+                type="button"
+                onClick={() => {
+                  arcadeSynth.playClick();
+                  setOptions((o) => ({ ...o, target: 'lockupPack' }));
+                }}
+                className={`mt-1.5 btn-soft w-full h-9 px-3.5 rounded-full text-[12.5px] font-medium inline-flex items-center justify-between cursor-pointer ${
+                  options.target === 'lockupPack'
+                    ? 'bg-[var(--accent)] text-white'
+                    : 'bg-[var(--surface-subtle)] text-[var(--ink)] hover:bg-[var(--surface-hover)]'
+                }`}
+              >
+                <span className="inline-flex items-center gap-1.5">
+                  <Package size={15} weight="regular" />
+                  <span>{t.studio.exportModal.targets.lockupPack}</span>
+                </span>
+                <span
+                  className={`num-tabular text-[11px] px-1.5 py-0.5 rounded-full leading-none ${
+                    options.target === 'lockupPack'
+                      ? 'bg-white/20 text-white'
+                      : 'bg-[var(--surface)] text-[var(--ink-muted)]'
+                  }`}
+                >
+                  {packFileCount}
+                </span>
+              </button>
             </div>
 
             <div>
@@ -232,40 +335,41 @@ export function ExportModal({
               </div>
             </div>
 
-            {options.format === 'svg' && options.target === 'fullLogo' && (
-              <div>
-                <p className="text-[12px] text-[var(--ink-muted)] mb-2">{t.studio.exportModal.svgTextMode}</p>
-                <div className="grid grid-cols-2 gap-1.5">
-                  <button
-                    type="button"
-                    onClick={() => setOptions((o) => ({ ...o, svgTextMode: 'editable' }))}
-                    className={`btn-soft h-9 px-3 rounded-full text-[12px] font-medium cursor-pointer ${
-                      options.svgTextMode === 'editable'
-                        ? 'bg-[var(--ink)] text-[var(--surface)]'
-                        : 'bg-[var(--surface-subtle)] text-[var(--ink)]'
-                    }`}
-                  >
-                    {t.studio.exportModal.svgEditable}
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setOptions((o) => ({ ...o, svgTextMode: 'outlines' }))}
-                    className={`btn-soft h-9 px-3 rounded-full text-[12px] font-medium cursor-pointer ${
-                      options.svgTextMode === 'outlines'
-                        ? 'bg-[var(--ink)] text-[var(--surface)]'
-                        : 'bg-[var(--surface-subtle)] text-[var(--ink)]'
-                    }`}
-                  >
-                    {t.studio.exportModal.svgOutlines}
-                  </button>
+            {options.format === 'svg' &&
+              (options.target === 'fullLogo' || options.target === 'lockupPack') && (
+                <div>
+                  <p className="text-[12px] text-[var(--ink-muted)] mb-2">{t.studio.exportModal.svgTextMode}</p>
+                  <div className="grid grid-cols-2 gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => setOptions((o) => ({ ...o, svgTextMode: 'editable' }))}
+                      className={`btn-soft h-9 px-3 rounded-full text-[12px] font-medium cursor-pointer ${
+                        options.svgTextMode === 'editable'
+                          ? 'bg-[var(--ink)] text-[var(--surface)]'
+                          : 'bg-[var(--surface-subtle)] text-[var(--ink)]'
+                      }`}
+                    >
+                      {t.studio.exportModal.svgEditable}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setOptions((o) => ({ ...o, svgTextMode: 'outlines' }))}
+                      className={`btn-soft h-9 px-3 rounded-full text-[12px] font-medium cursor-pointer ${
+                        options.svgTextMode === 'outlines'
+                          ? 'bg-[var(--ink)] text-[var(--surface)]'
+                          : 'bg-[var(--surface-subtle)] text-[var(--ink)]'
+                      }`}
+                    >
+                      {t.studio.exportModal.svgOutlines}
+                    </button>
+                  </div>
+                  {options.svgTextMode === 'outlines' && (
+                    <p className="mt-1.5 text-[11.5px] text-[var(--ink-muted)]">
+                      {t.studio.exportModal.svgOutlinesNote}
+                    </p>
+                  )}
                 </div>
-                {options.svgTextMode === 'outlines' && (
-                  <p className="mt-1.5 text-[11.5px] text-[var(--ink-muted)]">
-                    {t.studio.exportModal.svgOutlinesNote}
-                  </p>
-                )}
-              </div>
-            )}
+              )}
 
             {options.format !== 'svg' && (
               <div>
@@ -341,10 +445,16 @@ export function ExportModal({
                 className="btn-soft w-full h-11 rounded-full bg-[var(--ink)] text-[var(--surface)] text-[13.5px] font-medium inline-flex items-center justify-center gap-2 cursor-pointer hover:opacity-90 disabled:opacity-50"
               >
                 <DownloadSimple size={16} weight="regular" />
-                <span>{busy ? t.studio.exportModal.vectorizing : t.studio.exportModal.download}</span>
+                <span>
+                  {busy
+                    ? t.studio.exportModal.vectorizing
+                    : options.target === 'lockupPack'
+                      ? `${t.studio.exportModal.download} (.zip)`
+                      : t.studio.exportModal.download}
+                </span>
               </button>
 
-              {options.format === 'svg' && (
+              {options.format === 'svg' && options.target !== 'lockupPack' && (
                 <button
                   type="button"
                   disabled={busy}

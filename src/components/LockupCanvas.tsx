@@ -1,10 +1,12 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Minus, Plus } from '@phosphor-icons/react';
 import type { Language, LockupConfig, ProjectDocument } from '@/types/project';
 import { TRANSLATIONS } from '@/i18n/translations';
 import { roundN } from '@/engine/geometry';
 import { buildSymbolGeometry, computeLockupLayout } from '@/engine/exportEngine';
 import { ensureGoogleFontLoaded } from '@/engine/googleFonts';
 import type { PlanarGraph } from '@/engine/planarBuilder';
+import { Tooltip } from './Tooltip';
 
 interface LockupCanvasProps {
   project: ProjectDocument;
@@ -26,6 +28,14 @@ export function LockupCanvas({
   const [draggingTarget, setDraggingTarget] = useState<'brand' | 'baseline' | null>(null);
   const [snapGuideX, setSnapGuideX] = useState<number | null>(null);
   const [snapGuideY, setSnapGuideY] = useState<number | null>(null);
+  const [zoom, setZoom] = useState(1);
+  const [pan, setPan] = useState({ x: 0, y: 0 });
+  const [spacePressed, setSpacePressed] = useState(false);
+  const [isPanning, setIsPanning] = useState(false);
+
+  const spacePressedRef = useRef(false);
+  const isPanningRef = useRef(false);
+  const panOriginRef = useRef({ clientX: 0, clientY: 0, panX: 0, panY: 0 });
 
   const dragStartRef = useRef({
     clientX: 0,
@@ -33,6 +43,103 @@ export function LockupCanvas({
     origX: 0,
     origY: 0,
   });
+
+  useEffect(() => {
+    const isTextEditableTarget = (target: EventTarget | null): boolean => {
+      if (!(target instanceof HTMLElement)) return false;
+      if (target.isContentEditable) return true;
+      if (target instanceof HTMLTextAreaElement || target instanceof HTMLSelectElement) return true;
+      if (target instanceof HTMLInputElement) {
+        const nonTextTypes = new Set(['button', 'submit', 'reset', 'checkbox', 'radio', 'range', 'color', 'file']);
+        return !nonTextTypes.has(target.type);
+      }
+      return false;
+    };
+
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.code === 'Space' && !isTextEditableTarget(e.target)) {
+        e.preventDefault();
+        if (!spacePressedRef.current) {
+          spacePressedRef.current = true;
+          setSpacePressed(true);
+        }
+      }
+    };
+
+    const onKeyUp = (e: KeyboardEvent) => {
+      if (e.code === 'Space') {
+        if (!isTextEditableTarget(e.target)) {
+          e.preventDefault();
+        }
+        spacePressedRef.current = false;
+        setSpacePressed(false);
+      }
+    };
+
+    const onWindowBlur = () => {
+      spacePressedRef.current = false;
+      setSpacePressed(false);
+      if (isPanningRef.current) {
+        isPanningRef.current = false;
+        setIsPanning(false);
+      }
+    };
+
+    window.addEventListener('keydown', onKeyDown, true);
+    window.addEventListener('keyup', onKeyUp, true);
+    window.addEventListener('blur', onWindowBlur);
+    return () => {
+      window.removeEventListener('keydown', onKeyDown, true);
+      window.removeEventListener('keyup', onKeyUp, true);
+      window.removeEventListener('blur', onWindowBlur);
+    };
+  }, []);
+
+  const handleWheel = useCallback((e: React.WheelEvent) => {
+    e.preventDefault();
+    const factor = e.deltaY < 0 ? 1.1 : 0.91;
+    setZoom((z) => Math.max(0.45, Math.min(3.5, Number((z * factor).toFixed(3)))));
+  }, []);
+
+  const handleContainerPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
+    const target = e.target as HTMLElement | null;
+    if (target?.closest('button, input, select, textarea, a')) return;
+    if (spacePressedRef.current || spacePressed || e.button === 1) {
+      e.preventDefault();
+      try {
+        e.currentTarget.setPointerCapture(e.pointerId);
+      } catch {
+        // ignore
+      }
+      isPanningRef.current = true;
+      setIsPanning(true);
+      panOriginRef.current = {
+        clientX: e.clientX,
+        clientY: e.clientY,
+        panX: pan.x,
+        panY: pan.y,
+      };
+    }
+  };
+
+  const handleContainerPointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (!isPanningRef.current) return;
+    const dx = e.clientX - panOriginRef.current.clientX;
+    const dy = e.clientY - panOriginRef.current.clientY;
+    setPan({ x: panOriginRef.current.panX + dx, y: panOriginRef.current.panY + dy });
+  };
+
+  const handleContainerPointerUp = () => {
+    if (isPanningRef.current) {
+      isPanningRef.current = false;
+      setIsPanning(false);
+    }
+  };
+
+  const resetView = () => {
+    setZoom(1);
+    setPan({ x: 0, y: 0 });
+  };
 
   const { lockup } = project;
 
@@ -58,6 +165,9 @@ export function LockupCanvas({
   const symTransform = `translate(${roundN(layout.symbolX + symCenterOffsetX)} ${roundN(layout.symbolY + symCenterOffsetY)}) scale(${roundN(symScale, 4)}) translate(${roundN(-bbox.minX)} ${roundN(-bbox.minY)})`;
 
   const startDrag = (target: 'brand' | 'baseline', e: React.PointerEvent) => {
+    if (spacePressedRef.current || spacePressed || e.button === 1) {
+      return;
+    }
     e.stopPropagation();
     try {
       svgRef.current?.setPointerCapture(e.pointerId);
@@ -89,10 +199,11 @@ export function LockupCanvas({
     }
     if (Math.abs(nextY) < 12) {
       nextY = 0;
+      const lastNameLineY = layout.nameY + Math.max(0, layout.nameLines.length - 1) * layout.nameLineHeight;
       guideY =
         draggingTarget === 'brand'
           ? layout.symbolY + layout.symbolSize / 2
-          : layout.nameY + lockup.baselineGap + lockup.baseline.fontSize;
+          : lastNameLineY + lockup.baselineGap + lockup.baseline.fontSize;
     }
 
     setSnapGuideX(guideX);
@@ -111,27 +222,36 @@ export function LockupCanvas({
     setSnapGuideY(null);
   };
 
-  const nameDisplay = lockup.brandName.uppercase
-    ? lockup.brandName.text.toUpperCase()
-    : lockup.brandName.text;
-  const baseDisplay = lockup.baseline.uppercase
-    ? lockup.baseline.text.toUpperCase()
-    : lockup.baseline.text;
+  const showName = layout.nameLines.length > 0;
+  const showBase = layout.baselineLines.length > 0;
 
   return (
     <div
+      onWheel={handleWheel}
+      onPointerDown={handleContainerPointerDown}
+      onPointerMove={handleContainerPointerMove}
+      onPointerUp={handleContainerPointerUp}
+      onPointerCancel={handleContainerPointerUp}
       className={`relative flex-1 h-full overflow-hidden bg-[var(--canvas-bg)] flex flex-col items-center justify-center pt-16 pb-16 px-6 sm:px-14 transition-[padding] duration-200 select-none ${
         inspectorOpen ? 'lg:pr-[332px]' : 'lg:pr-14'
-      }`}
+      } ${isPanning ? 'cursor-grabbing' : spacePressed ? 'cursor-grab' : ''}`}
     >
-      <div className="relative z-10 w-full max-w-[860px] flex flex-col items-center">
+      <div
+        className="relative z-10 w-full max-w-[860px] flex flex-col items-center"
+        style={{
+          transform: `translate(${pan.x}px, ${pan.y}px) scale(${zoom})`,
+          transformOrigin: 'center center',
+        }}
+      >
         <svg
           ref={svgRef}
           viewBox={`0 0 ${layout.frameW} ${layout.frameH}`}
           onPointerMove={handlePointerMove}
           onPointerUp={endDrag}
           onPointerCancel={endDrag}
-          className="w-full max-h-[68dvh] rounded-[28px] surface-card touch-none"
+          className={`w-full max-h-[68dvh] rounded-[28px] surface-card touch-none ${
+            isPanning ? 'cursor-grabbing' : spacePressed ? 'cursor-grab' : ''
+          }`}
           style={{ backgroundColor: lockup.backgroundColor }}
         >
           {lockup.showRatioFrame && (
@@ -229,22 +349,32 @@ export function LockupCanvas({
             )}
           </g>
 
-          <text
-            x={layout.textAnchorX}
-            y={layout.nameY}
-            textAnchor={layout.svgTextAnchor}
-            fill={lockup.brandName.color}
-            fontFamily={`'${lockup.brandName.fontFamily}', sans-serif`}
-            fontWeight={lockup.brandName.fontWeight}
-            fontSize={lockup.brandName.fontSize}
-            letterSpacing={lockup.brandName.letterSpacing}
-            onPointerDown={(e) => startDrag('brand', e)}
-            className="cursor-move hover:opacity-80 transition-opacity"
-          >
-            {nameDisplay || 'BINKSY'}
-          </text>
+          {showName && (
+            <text
+              x={layout.textAnchorX}
+              y={layout.nameY}
+              textAnchor={layout.svgTextAnchor}
+              fill={lockup.brandName.color}
+              fontFamily={`'${lockup.brandName.fontFamily}', sans-serif`}
+              fontWeight={lockup.brandName.fontWeight}
+              fontSize={lockup.brandName.fontSize}
+              letterSpacing={lockup.brandName.letterSpacing}
+              onPointerDown={(e) => startDrag('brand', e)}
+              className={`${spacePressed ? 'cursor-grab' : 'cursor-move hover:opacity-80'} transition-opacity`}
+            >
+              {layout.nameLines.map((line, idx) => (
+                <tspan
+                  key={idx}
+                  x={layout.textAnchorX}
+                  dy={idx === 0 ? 0 : layout.nameLineHeight}
+                >
+                  {line.length > 0 ? line : '\u00A0'}
+                </tspan>
+              ))}
+            </text>
+          )}
 
-          {lockup.showBaseline && baseDisplay.trim().length > 0 && (
+          {showBase && (
             <text
               x={layout.baselineX}
               y={layout.baselineY}
@@ -255,9 +385,17 @@ export function LockupCanvas({
               fontSize={lockup.baseline.fontSize}
               letterSpacing={lockup.baseline.letterSpacing}
               onPointerDown={(e) => startDrag('baseline', e)}
-              className="cursor-move hover:opacity-80 transition-opacity"
+              className={`${spacePressed ? 'cursor-grab' : 'cursor-move hover:opacity-80'} transition-opacity`}
             >
-              {baseDisplay}
+              {layout.baselineLines.map((line, idx) => (
+                <tspan
+                  key={idx}
+                  x={layout.baselineX}
+                  dy={idx === 0 ? 0 : layout.baselineLineHeight}
+                >
+                  {line.length > 0 ? line : '\u00A0'}
+                </tspan>
+              ))}
             </text>
           )}
         </svg>
@@ -265,6 +403,46 @@ export function LockupCanvas({
         <p className="mt-4 text-[12px] text-[var(--ink-muted)]/80 text-center">
           {t.studio.lockup.dragHint}
         </p>
+      </div>
+
+      {/* Compact borderless floating Zoom pill */}
+      <div
+        className={`absolute bottom-5 flex items-center gap-0.5 p-1 rounded-full surface-float transition-[right] duration-200 ${
+          inspectorOpen ? 'right-5 lg:right-[336px]' : 'right-5'
+        }`}
+      >
+        <Tooltip label={t.studio.zoomOut} placement="top">
+          <button
+            type="button"
+            onClick={() => setZoom((z) => Math.max(0.45, Number((z / 1.2).toFixed(2))))}
+            aria-label={t.studio.zoomOut}
+            className="btn-soft w-7 h-7 rounded-full flex items-center justify-center text-[var(--ink-muted)] hover:text-[var(--ink)] hover:bg-[var(--surface-subtle)] cursor-pointer"
+          >
+            <Minus size={13} weight="regular" />
+          </button>
+        </Tooltip>
+
+        <Tooltip label={t.studio.zoomFit} placement="top">
+          <button
+            type="button"
+            onClick={resetView}
+            aria-label={t.studio.zoomFit}
+            className="btn-soft h-7 px-2 rounded-full num-tabular text-[11.5px] font-medium text-[var(--ink)] hover:bg-[var(--surface-subtle)] cursor-pointer min-w-[44px]"
+          >
+            {Math.round(zoom * 100)}%
+          </button>
+        </Tooltip>
+
+        <Tooltip label={t.studio.zoomIn} placement="top">
+          <button
+            type="button"
+            onClick={() => setZoom((z) => Math.min(3.5, Number((z * 1.2).toFixed(2))))}
+            aria-label={t.studio.zoomIn}
+            className="btn-soft w-7 h-7 rounded-full flex items-center justify-center text-[var(--ink-muted)] hover:text-[var(--ink)] hover:bg-[var(--surface-subtle)] cursor-pointer"
+          >
+            <Plus size={13} weight="regular" />
+          </button>
+        </Tooltip>
       </div>
     </div>
   );

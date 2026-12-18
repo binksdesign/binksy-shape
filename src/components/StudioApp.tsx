@@ -8,12 +8,14 @@ import {
   Circle,
   Copy,
   Cube,
+  Desktop,
   DotsThree,
   DownloadSimple,
   Eraser,
   Eye,
   EyeSlash,
   FloppyDisk,
+  Globe,
   Hand,
   Image as ImageIcon,
   LineSegment,
@@ -30,6 +32,7 @@ import {
 } from '@phosphor-icons/react';
 import type {
   CustomGridPreset,
+  ExportTarget,
   GridFamilyId,
   GridParamKey,
   GridParams,
@@ -37,6 +40,7 @@ import type {
   LockupConfig,
   LockupPlacement,
   LockupRatioPreset,
+  LockupVariant,
   PerspectiveConfig,
   PrimitiveShape,
   ProjectDocument,
@@ -65,8 +69,14 @@ import { buildPlanarGraph, curveToSvgPath } from '@/engine/planarBuilder';
 import { buildMiniatureSvg, LOCKUP_RATIO_PRESETS } from '@/engine/exportEngine';
 import {
   CURATED_GOOGLE_FONTS,
+  detectInstalledSystemFonts,
   ensureGoogleFontLoaded,
+  importLocalFontFiles,
   loadGoogleFontsCatalog,
+  queryAllLocalComputerFonts,
+  registerCustomLocalFamily,
+  supportsQueryLocalFonts,
+  type FontSource,
   type GoogleFontCategory,
   type GoogleFontEntry,
 } from '@/engine/googleFonts';
@@ -189,6 +199,7 @@ export function StudioApp({
 
   const [projectsOpen, setProjectsOpen] = useState(false);
   const [exportOpen, setExportOpen] = useState(false);
+  const [exportInitialTarget, setExportInitialTarget] = useState<ExportTarget | null>(null);
   const [customGridName, setCustomGridName] = useState('');
 
   const [undoStack, setUndoStack] = useState<ProjectDocument[]>([]);
@@ -196,11 +207,20 @@ export function StudioApp({
 
   const [fontsCatalog, setFontsCatalog] = useState<GoogleFontEntry[]>(CURATED_GOOGLE_FONTS);
   const [catalogStatus, setCatalogStatus] = useState<'loading' | 'full' | 'fallback'>('loading');
+  const [localFonts, setLocalFonts] = useState<GoogleFontEntry[]>([]);
+  const [localScanStatus, setLocalScanStatus] = useState<'idle' | 'loading' | 'loaded' | 'unsupported' | 'denied'>('idle');
+  const [fontSource, setFontSource] = useState<FontSource>('google');
   const [fontTarget, setFontTarget] = useState<'brandName' | 'baseline'>('brandName');
   const [fontSearch, setFontSearch] = useState('');
   const [fontCategory, setFontCategory] = useState<GoogleFontCategory | 'all'>('all');
+  const [fontScrollTop, setFontScrollTop] = useState(0);
 
   const refUploadInput = useRef<HTMLInputElement>(null);
+  const localFontUploadInput = useRef<HTMLInputElement>(null);
+  const fontListRef = useRef<HTMLDivElement>(null);
+
+  const FONT_ROW_HEIGHT = 34;
+  const FONT_VIEWPORT_HEIGHT = 172;
 
   useEffect(() => {
     setSelectedFamily(activeProject.grid.family);
@@ -222,9 +242,13 @@ export function StudioApp({
     let active = true;
     loadGoogleFontsCatalog().then((res) => {
       if (!active) return;
-      setFontsCatalog(res.fonts);
+      setFontsCatalog(res.fonts.map((f) => ({ ...f, source: 'google' as const })));
       setCatalogStatus(res.source);
     });
+    const detected = detectInstalledSystemFonts();
+    if (detected.length > 0) {
+      setLocalFonts(detected);
+    }
     return () => {
       active = false;
     };
@@ -625,10 +649,184 @@ export function StudioApp({
   const handleUpdateLockup = useCallback(
     (patch: Partial<LockupConfig>) => {
       commitChange(
+        (prev) => {
+          const nextLockup: LockupConfig = { ...prev.lockup, ...patch };
+          const activeId = prev.activeLockupVariantId;
+          const nextVariants =
+            activeId && Array.isArray(prev.lockupVariants)
+              ? prev.lockupVariants.map((v) =>
+                  v.id === activeId ? { ...v, config: JSON.parse(JSON.stringify(nextLockup)) } : v,
+                )
+              : prev.lockupVariants;
+          return {
+            ...prev,
+            lockup: nextLockup,
+            lockupVariants: nextVariants,
+          };
+        },
+        false,
+      );
+    },
+    [commitChange],
+  );
+
+  const lockupVariants = activeProject.lockupVariants ?? [];
+
+  const handleAddLockupVariant = useCallback(() => {
+    arcadeSynth.playDuplicate();
+    const cur = activeProject.lockup;
+    const placeLabel = t.studio.lockup.placements[cur.placement];
+    const autoName = `${placeLabel} · ${cur.ratioPreset}`;
+    const entry: LockupVariant = {
+      id: makeId('lvar'),
+      name: autoName,
+      createdAt: new Date().toISOString(),
+      config: JSON.parse(JSON.stringify(cur)),
+    };
+    commitChange(
+      (prev) => ({
+        ...prev,
+        lockupVariants: [...(prev.lockupVariants ?? []), entry],
+        activeLockupVariantId: entry.id,
+      }),
+      false,
+    );
+  }, [activeProject.lockup, commitChange, t.studio.lockup.placements]);
+
+  const handleGenerateLockupKit = useCallback(() => {
+    arcadeSynth.playMerge();
+    const base: LockupConfig = JSON.parse(JSON.stringify(activeProject.lockup));
+    const now = new Date().toISOString();
+    const presets: Array<{ name: string; patch: Partial<LockupConfig> }> = [
+      {
+        name: language === 'fr' ? 'Horizontal (Droite)' : 'Horizontal (Right)',
+        patch: {
+          placement: 'right',
+          ratioPreset: '16:9',
+          showBaseline: base.showBaseline,
+          textOffsetX: 0,
+          textOffsetY: 0,
+          baselineOffsetX: 0,
+          baselineOffsetY: 0,
+        },
+      },
+      {
+        name: language === 'fr' ? 'Empilé (Dessous)' : 'Stacked (Bottom)',
+        patch: {
+          placement: 'bottom',
+          ratioPreset: '1:1',
+          showBaseline: base.showBaseline,
+          textOffsetX: 0,
+          textOffsetY: 0,
+          baselineOffsetX: 0,
+          baselineOffsetY: 0,
+        },
+      },
+      {
+        name: language === 'fr' ? 'Compact (Sans baseline)' : 'Compact (No baseline)',
+        patch: {
+          placement: 'right',
+          ratioPreset: '3:2',
+          showBaseline: false,
+          textOffsetX: 0,
+          textOffsetY: 0,
+          baselineOffsetX: 0,
+          baselineOffsetY: 0,
+        },
+      },
+      {
+        name: language === 'fr' ? 'Inversé (Dessus)' : 'Inverted (Top)',
+        patch: {
+          placement: 'top',
+          ratioPreset: '4:3',
+          showBaseline: base.showBaseline,
+          textOffsetX: 0,
+          textOffsetY: 0,
+          baselineOffsetX: 0,
+          baselineOffsetY: 0,
+        },
+      },
+    ];
+
+    const created: LockupVariant[] = presets.map((p) => ({
+      id: makeId('lvar'),
+      name: p.name,
+      createdAt: now,
+      config: { ...JSON.parse(JSON.stringify(base)), ...p.patch },
+    }));
+
+    commitChange(
+      (prev) => {
+        const existing = prev.lockupVariants ?? [];
+        const existingNames = new Set(existing.map((e) => e.name));
+        const toAdd = created.filter((c) => !existingNames.has(c.name));
+        const nextList = [...existing, ...toAdd];
+        const firstActive = toAdd[0] ?? existing[0] ?? created[0];
+        return {
+          ...prev,
+          lockup: JSON.parse(JSON.stringify(firstActive.config)),
+          lockupVariants: nextList,
+          activeLockupVariantId: firstActive.id,
+        };
+      },
+      false,
+    );
+  }, [activeProject.lockup, commitChange, language]);
+
+  const handleSelectLockupVariant = useCallback(
+    (variantId: string) => {
+      const found = lockupVariants.find((v) => v.id === variantId);
+      if (!found) return;
+      arcadeSynth.playClick();
+      commitChange(
         (prev) => ({
           ...prev,
-          lockup: { ...prev.lockup, ...patch },
+          lockup: JSON.parse(JSON.stringify(found.config)),
+          activeLockupVariantId: found.id,
         }),
+        false,
+      );
+    },
+    [commitChange, lockupVariants],
+  );
+
+  const handleDuplicateLockupVariant = useCallback(
+    (variantId: string) => {
+      const found = lockupVariants.find((v) => v.id === variantId);
+      if (!found) return;
+      arcadeSynth.playDuplicate();
+      const copy: LockupVariant = {
+        id: makeId('lvar'),
+        name: `${found.name} (${t.studio.projects.copySuffix})`,
+        createdAt: new Date().toISOString(),
+        config: JSON.parse(JSON.stringify(found.config)),
+      };
+      commitChange(
+        (prev) => ({
+          ...prev,
+          lockup: JSON.parse(JSON.stringify(copy.config)),
+          lockupVariants: [...(prev.lockupVariants ?? []), copy],
+          activeLockupVariantId: copy.id,
+        }),
+        false,
+      );
+    },
+    [commitChange, lockupVariants, t.studio.projects.copySuffix],
+  );
+
+  const handleDeleteLockupVariant = useCallback(
+    (variantId: string) => {
+      arcadeSynth.playSubtract();
+      commitChange(
+        (prev) => {
+          const filtered = (prev.lockupVariants ?? []).filter((v) => v.id !== variantId);
+          return {
+            ...prev,
+            lockupVariants: filtered,
+            activeLockupVariantId:
+              prev.activeLockupVariantId === variantId ? (filtered[0]?.id ?? null) : prev.activeLockupVariantId,
+          };
+        },
         false,
       );
     },
@@ -637,24 +835,147 @@ export function StudioApp({
 
   const filteredFonts = useMemo(() => {
     const q = fontSearch.trim().toLowerCase();
-    return fontsCatalog
-      .filter((f) => {
-        if (fontCategory !== 'all' && f.category !== fontCategory) return false;
-        if (q && !f.family.toLowerCase().includes(q)) return false;
-        return true;
-      })
-      .slice(0, 60);
-  }, [fontsCatalog, fontSearch, fontCategory]);
+    const pool = fontSource === 'local' ? localFonts : fontsCatalog;
+    return pool.filter((f) => {
+      if (fontCategory !== 'all' && f.category !== fontCategory) return false;
+      if (q && !f.family.toLowerCase().includes(q)) return false;
+      return true;
+    });
+  }, [fontsCatalog, localFonts, fontSource, fontSearch, fontCategory]);
+
+  // Reset virtual scroll position cleanly when switching source, category or search query
+  useEffect(() => {
+    setFontScrollTop(0);
+    if (fontListRef.current) {
+      fontListRef.current.scrollTop = 0;
+    }
+  }, [fontSource, fontCategory, fontSearch]);
+
+  const visibleFontStart = Math.max(0, Math.floor(fontScrollTop / FONT_ROW_HEIGHT) - 4);
+  const visibleFontEnd = Math.min(
+    filteredFonts.length,
+    Math.ceil((fontScrollTop + FONT_VIEWPORT_HEIGHT) / FONT_ROW_HEIGHT) + 6,
+  );
+  const visibleFonts = useMemo(
+    () => filteredFonts.slice(visibleFontStart, visibleFontEnd),
+    [filteredFonts, visibleFontStart, visibleFontEnd],
+  );
+
+  // Gently lazy-load visible Google Fonts so every visible row previews in its real typeface
+  useEffect(() => {
+    if (stage !== 'lockup' || lockupTab !== 'text' || fontSource !== 'google') return;
+    const timer = window.setTimeout(() => {
+      for (const f of visibleFonts) {
+        if (f.source !== 'local') {
+          ensureGoogleFontLoaded(f.family, f.weights);
+        }
+      }
+    }, 140);
+    return () => window.clearTimeout(timer);
+  }, [stage, lockupTab, fontSource, visibleFonts]);
 
   const activeTextStyle = activeProject.lockup[fontTarget];
-  const updateActiveTextStyle = (patch: Partial<LockupConfig['brandName']>) => {
-    handleUpdateLockup({
-      [fontTarget]: {
-        ...activeTextStyle,
-        ...patch,
-      },
-    } as Partial<LockupConfig>);
-  };
+  const updateActiveTextStyle = useCallback(
+    (patch: Partial<LockupConfig['brandName']>) => {
+      handleUpdateLockup({
+        [fontTarget]: {
+          ...activeTextStyle,
+          ...patch,
+        },
+      } as Partial<LockupConfig>);
+    },
+    [activeTextStyle, fontTarget, handleUpdateLockup],
+  );
+
+  const selectFontEntry = useCallback(
+    (entry: GoogleFontEntry, scrollIndex?: number) => {
+      arcadeSynth.playClick();
+      if (entry.source !== 'local') {
+        ensureGoogleFontLoaded(entry.family, entry.weights);
+      }
+      const bestWeight = entry.weights.includes(activeTextStyle.fontWeight)
+        ? activeTextStyle.fontWeight
+        : entry.weights[Math.floor(entry.weights.length / 2)] ?? 400;
+      updateActiveTextStyle({ fontFamily: entry.family, fontWeight: bestWeight });
+
+      if (scrollIndex !== undefined && fontListRef.current) {
+        const listEl = fontListRef.current;
+        const itemTop = scrollIndex * FONT_ROW_HEIGHT;
+        const itemBottom = itemTop + FONT_ROW_HEIGHT;
+        if (itemTop < listEl.scrollTop) {
+          listEl.scrollTop = itemTop;
+          setFontScrollTop(itemTop);
+        } else if (itemBottom > listEl.scrollTop + FONT_VIEWPORT_HEIGHT) {
+          const nextTop = itemBottom - FONT_VIEWPORT_HEIGHT + 8;
+          listEl.scrollTop = nextTop;
+          setFontScrollTop(nextTop);
+        }
+      }
+    },
+    [activeTextStyle.fontWeight, updateActiveTextStyle],
+  );
+
+  const handleFontListKeyDown = useCallback(
+    (e: React.KeyboardEvent) => {
+      if (e.key !== 'ArrowDown' && e.key !== 'ArrowUp') return;
+      if (filteredFonts.length === 0) return;
+      e.preventDefault();
+      e.stopPropagation();
+
+      const curIdx = filteredFonts.findIndex(
+        (f) => f.family.toLowerCase() === activeTextStyle.fontFamily.toLowerCase(),
+      );
+      const nextIdx =
+        e.key === 'ArrowDown'
+          ? curIdx < 0
+            ? 0
+            : Math.min(filteredFonts.length - 1, curIdx + 1)
+          : curIdx <= 0
+            ? 0
+            : curIdx - 1;
+
+      const targetFont = filteredFonts[nextIdx];
+      if (targetFont) {
+        selectFontEntry(targetFont, nextIdx);
+      }
+    },
+    [activeTextStyle.fontFamily, filteredFonts, selectFontEntry],
+  );
+
+  const handleScanComputerFonts = useCallback(async () => {
+    arcadeSynth.playClick();
+    setLocalScanStatus('loading');
+    const res = await queryAllLocalComputerFonts();
+    setLocalScanStatus(res.status);
+    if (res.fonts.length > 0) {
+      setLocalFonts((prev) => {
+        const merged = new Map<string, GoogleFontEntry>();
+        for (const item of prev) merged.set(item.family.toLowerCase(), item);
+        for (const item of res.fonts) merged.set(item.family.toLowerCase(), item);
+        return Array.from(merged.values()).sort((a, b) => a.family.localeCompare(b.family));
+      });
+    }
+  }, []);
+
+  const handleUploadLocalFontFiles = useCallback(
+    async (e: React.ChangeEvent<HTMLInputElement>) => {
+      const files = e.target.files;
+      if (!files || files.length === 0) return;
+      const added = await importLocalFontFiles(files);
+      e.target.value = '';
+      if (added.length > 0) {
+        setLocalFonts((prev) => {
+          const merged = new Map<string, GoogleFontEntry>();
+          for (const item of prev) merged.set(item.family.toLowerCase(), item);
+          for (const item of added) merged.set(item.family.toLowerCase(), item);
+          return Array.from(merged.values()).sort((a, b) => a.family.localeCompare(b.family));
+        });
+        setFontSource('local');
+        selectFontEntry(added[0], 0);
+      }
+    },
+    [selectFontEntry],
+  );
 
   const familyPresets = useMemo(
     () => getPresetsByFamily(selectedFamily),
@@ -1135,67 +1456,189 @@ export function StudioApp({
         </aside>
       )}
 
-      {/* BOTTOM-LEFT QUIET VARIANTES PILL + FLOATING POPOVER TRAY */}
+      {/* BOTTOM-LEFT QUIET VARIANTES PILL + FLOATING POPOVER TRAY (Symbol snapshots OR Lockup variants) */}
       <div className="fixed bottom-5 left-4 sm:left-5 z-40">
         {variantsOpen && (
-          <div className="mb-2.5 w-[310px] sm:w-[360px] rounded-[24px] surface-float p-3.5 space-y-3">
-            <div className="flex items-center justify-between gap-2">
-              <span className="text-[13px] font-medium text-[var(--ink)]">
-                {t.studio.snapshots.title}{' '}
-                <span className="num-tabular text-[var(--ink-muted)] font-normal">
-                  {activeProject.snapshots.length}/12
-                </span>
-              </span>
-              <button
-                type="button"
-                onClick={handlePinSnapshot}
-                disabled={activeProject.snapshots.length >= 12}
-                className="btn-soft h-8 px-3 rounded-full bg-[var(--ink)] text-[var(--surface)] text-[12px] font-medium inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-35 hover:opacity-90"
-              >
-                <Plus size={13} weight="regular" />
-                <span>{t.studio.snapshots.pin}</span>
-              </button>
-            </div>
-
-            {activeProject.snapshots.length === 0 ? (
-              <p className="text-[12px] text-[var(--ink-muted)] py-3 text-center">
-                {t.studio.snapshots.empty}
-              </p>
-            ) : (
-              <div className="grid grid-cols-4 gap-2 max-h-[200px] overflow-y-auto">
-                {activeProject.snapshots.map((snap) => (
-                  <div
-                    key={snap.id}
-                    className="group relative rounded-[14px] bg-[var(--surface-subtle)] p-1.5 flex flex-col items-center gap-1 hover:bg-[var(--surface-hover)] transition-colors"
+          <div className="mb-2.5 w-[320px] sm:w-[372px] rounded-[24px] surface-float p-3.5 space-y-3">
+            {stage === 'symbol' ? (
+              <>
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-[13px] font-medium text-[var(--ink)]">
+                    {t.studio.snapshots.title}{' '}
+                    <span className="num-tabular text-[var(--ink-muted)] font-normal">
+                      {activeProject.snapshots.length}/12
+                    </span>
+                  </span>
+                  <button
+                    type="button"
+                    onClick={handlePinSnapshot}
+                    disabled={activeProject.snapshots.length >= 12}
+                    className="btn-soft h-8 px-3 rounded-full bg-[var(--ink)] text-[var(--surface)] text-[12px] font-medium inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-35 hover:opacity-90"
                   >
-                    <Tooltip label={t.studio.snapshots.restore} placement="top">
-                      <button
-                        type="button"
-                        onClick={() => handleRestoreSnapshot(snap.id)}
-                        className="w-full flex flex-col items-center gap-1 cursor-pointer"
+                    <Plus size={13} weight="regular" />
+                    <span>{t.studio.snapshots.pin}</span>
+                  </button>
+                </div>
+
+                {activeProject.snapshots.length === 0 ? (
+                  <p className="text-[12px] text-[var(--ink-muted)] py-3 text-center">
+                    {t.studio.snapshots.empty}
+                  </p>
+                ) : (
+                  <div className="grid grid-cols-4 gap-2 max-h-[200px] overflow-y-auto">
+                    {activeProject.snapshots.map((snap) => (
+                      <div
+                        key={snap.id}
+                        className="group relative rounded-[14px] bg-[var(--surface-subtle)] p-1.5 flex flex-col items-center gap-1 hover:bg-[var(--surface-hover)] transition-colors"
                       >
-                        <div
-                          className="w-full aspect-square rounded-[10px] bg-[var(--surface)] p-1 text-[var(--ink)] overflow-hidden"
-                          dangerouslySetInnerHTML={{ __html: snap.previewSvg }}
-                        />
-                        <span className="num-tabular text-[10.5px] font-medium text-[var(--ink-muted)]">
-                          {snap.name}
-                        </span>
-                      </button>
-                    </Tooltip>
-                    <Tooltip label={t.studio.snapshots.delete} placement="top">
-                      <button
-                        type="button"
-                        onClick={() => handleDeleteSnapshot(snap.id)}
-                        aria-label={t.studio.snapshots.delete}
-                        className="opacity-0 group-hover:opacity-100 transition-opacity absolute top-1 right-1 w-5 h-5 rounded-full bg-[var(--surface)] text-[var(--ink-muted)] hover:text-red-500 flex items-center justify-center shadow-xs cursor-pointer"
-                      >
-                        <Trash size={11} weight="regular" />
-                      </button>
-                    </Tooltip>
+                        <Tooltip label={t.studio.snapshots.restore} placement="top">
+                          <button
+                            type="button"
+                            onClick={() => handleRestoreSnapshot(snap.id)}
+                            className="w-full flex flex-col items-center gap-1 cursor-pointer"
+                          >
+                            <div
+                              className="w-full aspect-square rounded-[10px] bg-[var(--surface)] p-1 text-[var(--ink)] overflow-hidden"
+                              dangerouslySetInnerHTML={{ __html: snap.previewSvg }}
+                            />
+                            <span className="num-tabular text-[10.5px] font-medium text-[var(--ink-muted)]">
+                              {snap.name}
+                            </span>
+                          </button>
+                        </Tooltip>
+                        <Tooltip label={t.studio.snapshots.delete} placement="top">
+                          <button
+                            type="button"
+                            onClick={() => handleDeleteSnapshot(snap.id)}
+                            aria-label={t.studio.snapshots.delete}
+                            className="opacity-0 group-hover:opacity-100 transition-opacity absolute top-1 right-1 w-5 h-5 rounded-full bg-[var(--surface)] text-[var(--ink-muted)] hover:text-red-500 flex items-center justify-center shadow-xs cursor-pointer"
+                          >
+                            <Trash size={11} weight="regular" />
+                          </button>
+                        </Tooltip>
+                      </div>
+                    ))}
                   </div>
-                ))}
-              </div>
+                )}
+              </>
+            ) : (
+              <>
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-[13px] font-medium text-[var(--ink)]">
+                    {t.studio.lockup.variantsTitle}{' '}
+                    <span className="num-tabular text-[var(--ink-muted)] font-normal">
+                      {lockupVariants.length}
+                    </span>
+                  </span>
+                  <div className="flex items-center gap-1.5">
+                    <button
+                      type="button"
+                      onClick={handleGenerateLockupKit}
+                      className="btn-soft h-8 px-2.5 rounded-full bg-[var(--surface-subtle)] hover:bg-[var(--surface-hover)] text-[11.5px] font-medium text-[var(--ink)] cursor-pointer"
+                    >
+                      {t.studio.lockup.generateKit}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={handleAddLockupVariant}
+                      className="btn-soft h-8 px-3 rounded-full bg-[var(--ink)] text-[var(--surface)] text-[12px] font-medium inline-flex items-center gap-1 cursor-pointer hover:opacity-90"
+                    >
+                      <Plus size={13} weight="regular" />
+                      <span>{t.studio.lockup.addVariant}</span>
+                    </button>
+                  </div>
+                </div>
+
+                {lockupVariants.length === 0 ? (
+                  <p className="text-[12px] text-[var(--ink-muted)] py-3 text-center leading-relaxed">
+                    {t.studio.lockup.variantsEmpty}
+                  </p>
+                ) : (
+                  <div className="space-y-1.5 max-h-[210px] overflow-y-auto pr-0.5">
+                    {lockupVariants.map((variant) => {
+                      const isActive = activeProject.activeLockupVariantId === variant.id;
+                      return (
+                        <div
+                          key={variant.id}
+                          className={`group rounded-[14px] px-2.5 py-2 flex items-center justify-between gap-2 transition-colors ${
+                            isActive
+                              ? 'bg-[var(--ink)] text-[var(--surface)]'
+                              : 'bg-[var(--surface-subtle)] text-[var(--ink)] hover:bg-[var(--surface-hover)]'
+                          }`}
+                        >
+                          <button
+                            type="button"
+                            onClick={() => handleSelectLockupVariant(variant.id)}
+                            className="flex-1 min-w-0 text-left flex items-center gap-2 cursor-pointer"
+                          >
+                            <span
+                              className={`w-1.5 h-1.5 rounded-full shrink-0 ${
+                                isActive ? 'bg-[var(--accent)]' : 'bg-[var(--ink-muted)]/40'
+                              }`}
+                            />
+                            <div className="min-w-0">
+                              <p className="text-[12.5px] font-medium truncate">{variant.name}</p>
+                              <p
+                                className={`num-tabular text-[10.5px] ${
+                                  isActive ? 'text-[var(--surface)]/70' : 'text-[var(--ink-muted)]'
+                                }`}
+                              >
+                                {t.studio.lockup.placements[variant.config.placement]} · {variant.config.ratioPreset}
+                                {!variant.config.showBaseline ? (language === 'fr' ? ' · Sans baseline' : ' · No baseline') : ''}
+                              </p>
+                            </div>
+                          </button>
+
+                          <div className="flex items-center gap-1 shrink-0">
+                            <Tooltip label={t.studio.projects.duplicate} placement="top">
+                              <button
+                                type="button"
+                                onClick={() => handleDuplicateLockupVariant(variant.id)}
+                                aria-label={t.studio.projects.duplicate}
+                                className={`w-6 h-6 rounded-full flex items-center justify-center cursor-pointer ${
+                                  isActive
+                                    ? 'text-[var(--surface)]/80 hover:bg-white/15'
+                                    : 'text-[var(--ink-muted)] hover:text-[var(--ink)] hover:bg-[var(--surface)]'
+                                }`}
+                              >
+                                <Copy size={12} weight="regular" />
+                              </button>
+                            </Tooltip>
+                            <Tooltip label={t.studio.snapshots.delete} placement="top">
+                              <button
+                                type="button"
+                                onClick={() => handleDeleteLockupVariant(variant.id)}
+                                aria-label={t.studio.snapshots.delete}
+                                className={`w-6 h-6 rounded-full flex items-center justify-center cursor-pointer ${
+                                  isActive
+                                    ? 'text-[var(--surface)]/80 hover:text-red-300 hover:bg-white/15'
+                                    : 'text-[var(--ink-muted)] hover:text-red-500 hover:bg-[var(--surface)]'
+                                }`}
+                              >
+                                <Trash size={12} weight="regular" />
+                              </button>
+                            </Tooltip>
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    arcadeSynth.playClick();
+                    setVariantsOpen(false);
+                    setExportInitialTarget('lockupPack');
+                    setExportOpen(true);
+                  }}
+                  className="btn-soft w-full h-9 rounded-full bg-[var(--accent)] text-white text-[12px] font-medium inline-flex items-center justify-center gap-1.5 cursor-pointer hover:opacity-90"
+                >
+                  <DownloadSimple size={14} weight="regular" />
+                  <span>{t.studio.lockup.exportAllVariants}</span>
+                </button>
+              </>
             )}
           </div>
         )}
@@ -1212,15 +1655,19 @@ export function StudioApp({
               : 'surface-float text-[var(--ink)] hover:bg-[var(--surface-hover)]'
           }`}
         >
-          <BookmarkSimple size={15} weight={activeProject.snapshots.length > 0 ? 'fill' : 'regular'} className={variantsOpen ? '' : 'text-[var(--accent)]'} />
-          <span>{t.studio.snapshots.title}</span>
-          {activeProject.snapshots.length > 0 && (
+          <BookmarkSimple
+            size={15}
+            weight={(stage === 'symbol' ? activeProject.snapshots.length : lockupVariants.length) > 0 ? 'fill' : 'regular'}
+            className={variantsOpen ? '' : 'text-[var(--accent)]'}
+          />
+          <span>{stage === 'symbol' ? t.studio.snapshots.title : t.studio.lockup.variantsTitle}</span>
+          {(stage === 'symbol' ? activeProject.snapshots.length : lockupVariants.length) > 0 && (
             <span
               className={`num-tabular text-[11px] px-1.5 py-0.5 rounded-full leading-none ${
                 variantsOpen ? 'bg-white/20' : 'bg-[var(--surface-subtle)] text-[var(--ink-muted)]'
               }`}
             >
-              {activeProject.snapshots.length}
+              {stage === 'symbol' ? activeProject.snapshots.length : lockupVariants.length}
             </span>
           )}
         </button>
@@ -1940,18 +2387,23 @@ export function StudioApp({
                   <>
                     <div className="space-y-3">
                       <div>
-                        <label className="block text-[12px] text-[var(--ink-muted)] mb-1.5">
-                          {t.studio.lockup.brandName}
-                        </label>
-                        <input
-                          type="text"
+                        <div className="flex items-center justify-between mb-1.5">
+                          <label className="text-[12px] text-[var(--ink-muted)]">
+                            {t.studio.lockup.brandName}
+                          </label>
+                          <span className="text-[10.5px] text-[var(--ink-muted)]/75">
+                            {t.studio.lockup.multilineHint}
+                          </span>
+                        </div>
+                        <textarea
+                          rows={2}
                           value={activeProject.lockup.brandName.text}
                           onChange={(e) =>
                             handleUpdateLockup({
                               brandName: { ...activeProject.lockup.brandName, text: e.target.value },
                             })
                           }
-                          className="w-full h-9 px-3.5 rounded-[14px] bg-[var(--surface-subtle)] text-[13px] text-[var(--ink)] focus:outline-none focus:ring-2 focus:ring-[var(--ink)]/15"
+                          className="w-full px-3.5 py-2 rounded-[14px] bg-[var(--surface-subtle)] text-[13px] leading-snug text-[var(--ink)] resize-none focus:outline-none focus:ring-2 focus:ring-[var(--ink)]/15"
                         />
                       </div>
 
@@ -1969,22 +2421,31 @@ export function StudioApp({
                           />
                         </div>
                         {activeProject.lockup.showBaseline && (
-                          <input
-                            type="text"
+                          <textarea
+                            rows={2}
                             value={activeProject.lockup.baseline.text}
                             onChange={(e) =>
                               handleUpdateLockup({
                                 baseline: { ...activeProject.lockup.baseline, text: e.target.value },
                               })
                             }
-                            className="w-full h-9 px-3.5 rounded-[14px] bg-[var(--surface-subtle)] text-[13px] text-[var(--ink)] focus:outline-none focus:ring-2 focus:ring-[var(--ink)]/15"
+                            className="w-full px-3.5 py-2 rounded-[14px] bg-[var(--surface-subtle)] text-[13px] leading-snug text-[var(--ink)] resize-none focus:outline-none focus:ring-2 focus:ring-[var(--ink)]/15"
                           />
                         )}
                       </div>
                     </div>
 
-                    {/* Google Fonts Explorer */}
+                    {/* Unified Font Explorer — clearly separated Google Fonts vs Local Computer (Mac & Windows) */}
                     <div className="space-y-2.5 pt-1">
+                      <input
+                        ref={localFontUploadInput}
+                        type="file"
+                        accept=".ttf,.otf,.woff,.woff2"
+                        multiple
+                        onChange={handleUploadLocalFontFiles}
+                        className="hidden"
+                      />
+
                       <div className="p-0.5 rounded-full bg-[var(--surface-subtle)] grid grid-cols-2">
                         <button
                           type="button"
@@ -2010,6 +2471,65 @@ export function StudioApp({
                         </button>
                       </div>
 
+                      {/* Clear source switch: Google Fonts vs Computer Fonts */}
+                      <div className="grid grid-cols-2 gap-1.5">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            arcadeSynth.playClick();
+                            setFontSource('google');
+                          }}
+                          className={`btn-soft h-8 px-2.5 rounded-full text-[11.5px] font-medium inline-flex items-center justify-center gap-1.5 cursor-pointer ${
+                            fontSource === 'google'
+                              ? 'bg-[var(--ink)] text-[var(--surface)]'
+                              : 'bg-[var(--surface-subtle)] text-[var(--ink-muted)] hover:text-[var(--ink)]'
+                          }`}
+                        >
+                          <Globe size={13} weight="regular" />
+                          <span className="truncate">{t.studio.lockup.fontSourceGoogle}</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            arcadeSynth.playClick();
+                            setFontSource('local');
+                          }}
+                          className={`btn-soft h-8 px-2.5 rounded-full text-[11.5px] font-medium inline-flex items-center justify-center gap-1.5 cursor-pointer ${
+                            fontSource === 'local'
+                              ? 'bg-[var(--ink)] text-[var(--surface)]'
+                              : 'bg-[var(--surface-subtle)] text-[var(--ink-muted)] hover:text-[var(--ink)]'
+                          }`}
+                        >
+                          <Desktop size={13} weight="regular" />
+                          <span className="truncate">{t.studio.lockup.fontSourceLocal}</span>
+                        </button>
+                      </div>
+
+                      {fontSource === 'local' && (
+                        <div className="flex items-center gap-1.5">
+                          <button
+                            type="button"
+                            onClick={handleScanComputerFonts}
+                            disabled={localScanStatus === 'loading'}
+                            className="btn-soft flex-1 h-7 px-2.5 rounded-full bg-[var(--surface-subtle)] hover:bg-[var(--surface-hover)] text-[11px] font-medium text-[var(--ink)] inline-flex items-center justify-center gap-1 cursor-pointer disabled:opacity-50"
+                          >
+                            <Desktop size={12} weight="regular" className="text-[var(--accent)]" />
+                            <span className="truncate">
+                              {localScanStatus === 'loading'
+                                ? '...'
+                                : t.studio.lockup.loadComputerFonts}
+                            </span>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => localFontUploadInput.current?.click()}
+                            className="btn-soft h-7 px-2.5 rounded-full bg-[var(--surface-subtle)] hover:bg-[var(--surface-hover)] text-[11px] font-medium text-[var(--ink)] cursor-pointer shrink-0"
+                          >
+                            {t.studio.lockup.importFontFile}
+                          </button>
+                        </div>
+                      )}
+
                       <div className="relative">
                         <MagnifyingGlass
                           size={14}
@@ -2020,8 +2540,9 @@ export function StudioApp({
                           type="search"
                           value={fontSearch}
                           onChange={(e) => setFontSearch(e.target.value)}
+                          onKeyDown={handleFontListKeyDown}
                           placeholder={t.studio.lockup.fontSearch}
-                          className="w-full h-8 pl-8 pr-3 rounded-full bg-[var(--surface-subtle)] text-[12px] text-[var(--ink)] placeholder:text-[var(--ink-muted)] focus:outline-none"
+                          className="w-full h-8 pl-8 pr-3 rounded-full bg-[var(--surface-subtle)] text-[12px] text-[var(--ink)] placeholder:text-[var(--ink-muted)] focus:outline-none focus:ring-2 focus:ring-[var(--ink)]/15"
                         />
                       </div>
 
@@ -2051,41 +2572,98 @@ export function StudioApp({
                         ))}
                       </div>
 
-                      <div className="h-[155px] overflow-y-auto rounded-[16px] bg-[var(--surface-subtle)] p-1 space-y-0.5">
-                        {filteredFonts.map((f) => {
-                          const selected = activeTextStyle.fontFamily === f.family;
-                          return (
-                            <button
-                              key={f.family}
-                              type="button"
-                              onMouseEnter={() => ensureGoogleFontLoaded(f.family, f.weights)}
-                              onClick={() => {
-                                arcadeSynth.playClick();
-                                ensureGoogleFontLoaded(f.family, f.weights);
-                                const bestWeight = f.weights.includes(activeTextStyle.fontWeight)
-                                  ? activeTextStyle.fontWeight
-                                  : f.weights[Math.floor(f.weights.length / 2)] ?? 400;
-                                updateActiveTextStyle({ fontFamily: f.family, fontWeight: bestWeight });
-                              }}
-                              className={`w-full px-2.5 py-1.5 rounded-[12px] text-left flex items-center justify-between gap-2 cursor-pointer ${
-                                selected
-                                  ? 'bg-[var(--surface)] text-[var(--ink)] font-medium shadow-xs'
-                                  : 'text-[var(--ink)] hover:bg-[var(--surface)]/60'
-                              }`}
-                            >
-                              <span style={{ fontFamily: `'${f.family}', sans-serif` }} className="truncate text-[13px]">
-                                {f.family}
-                              </span>
-                              {selected && <span className="w-1.5 h-1.5 rounded-full bg-[var(--accent)] shrink-0" />}
-                            </button>
-                          );
-                        })}
+                      <div
+                        ref={fontListRef}
+                        tabIndex={0}
+                        onScroll={(e) => setFontScrollTop(e.currentTarget.scrollTop)}
+                        onKeyDown={handleFontListKeyDown}
+                        aria-label={fontSource === 'local' ? t.studio.lockup.fontSourceLocal : t.studio.lockup.fontSourceGoogle}
+                        style={{ height: FONT_VIEWPORT_HEIGHT }}
+                        className="overflow-y-auto rounded-[16px] bg-[var(--surface-subtle)] p-1 focus:outline-none focus:ring-2 focus:ring-[var(--ink)]/15"
+                      >
+                        <div
+                          className="relative w-full"
+                          style={{ height: Math.max(FONT_ROW_HEIGHT, filteredFonts.length * FONT_ROW_HEIGHT) }}
+                        >
+                          {visibleFonts.map((f, localIdx) => {
+                            const absoluteIdx = visibleFontStart + localIdx;
+                            const selected =
+                              activeTextStyle.fontFamily.toLowerCase() === f.family.toLowerCase();
+                            const isLocal = f.source === 'local';
+                            return (
+                              <button
+                                key={`${f.source ?? 'google'}-${f.family}`}
+                                type="button"
+                                data-font-family={f.family}
+                                style={{
+                                  position: 'absolute',
+                                  top: absoluteIdx * FONT_ROW_HEIGHT,
+                                  left: 0,
+                                  right: 0,
+                                  height: FONT_ROW_HEIGHT - 2,
+                                }}
+                                onMouseEnter={() => {
+                                  if (!isLocal) ensureGoogleFontLoaded(f.family, f.weights);
+                                }}
+                                onClick={() => {
+                                  selectFontEntry(f, absoluteIdx);
+                                  fontListRef.current?.focus({ preventScroll: true });
+                                }}
+                                className={`px-2.5 rounded-[11px] text-left flex items-center justify-between gap-2 cursor-pointer ${
+                                  selected
+                                    ? 'bg-[var(--surface)] text-[var(--ink)] font-medium shadow-xs'
+                                    : 'text-[var(--ink)] hover:bg-[var(--surface)]/60'
+                                }`}
+                              >
+                                <span style={{ fontFamily: `'${f.family}', sans-serif` }} className="truncate text-[13px]">
+                                  {f.family}
+                                </span>
+                                <span className="flex items-center gap-1.5 shrink-0">
+                                  <span
+                                    className={`text-[9.5px] px-1.5 py-0.5 rounded-full leading-none ${
+                                      isLocal
+                                        ? 'bg-[var(--accent-soft)] text-[var(--accent)]'
+                                        : 'bg-[var(--surface-hover)]/80 text-[var(--ink-muted)]'
+                                    }`}
+                                  >
+                                    {isLocal ? (language === 'fr' ? 'Ordi' : 'Local') : 'Google'}
+                                  </span>
+                                  {selected && <span className="w-1.5 h-1.5 rounded-full bg-[var(--accent)]" />}
+                                </span>
+                              </button>
+                            );
+                          })}
+                        </div>
+
+                        {fontSource === 'local' && fontSearch.trim().length > 1 && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              const customEntry = registerCustomLocalFamily(fontSearch.trim());
+                              setLocalFonts((prev) =>
+                                prev.some((p) => p.family.toLowerCase() === customEntry.family.toLowerCase())
+                                  ? prev
+                                  : [customEntry, ...prev],
+                              );
+                              selectFontEntry(customEntry);
+                            }}
+                            className="mt-1 w-full px-2.5 py-2 rounded-[12px] text-left text-[11.5px] font-medium text-[var(--accent)] hover:bg-[var(--surface)] cursor-pointer"
+                          >
+                            + {t.studio.lockup.useTypedSystemFont} : « {fontSearch.trim()} »
+                          </button>
+                        )}
                       </div>
 
-                      <p className="text-[11px] text-[var(--ink-muted)] num-tabular">
-                        {catalogStatus === 'loading'
-                          ? t.studio.lockup.catalogLoading
-                          : `${fontsCatalog.length} ${t.studio.lockup.catalogLoaded}`}
+                      <p className="text-[11px] text-[var(--ink-muted)] leading-snug num-tabular">
+                        {fontSource === 'google'
+                          ? catalogStatus === 'loading'
+                            ? t.studio.lockup.catalogLoading
+                            : `${filteredFonts.length} / ${fontsCatalog.length} ${t.studio.lockup.catalogLoaded} · ↑↓`
+                          : localScanStatus === 'unsupported' || !supportsQueryLocalFonts()
+                            ? `${filteredFonts.length} ${language === 'fr' ? 'détectées' : 'detected'} · ${t.studio.lockup.computerFontsUnsupported}`
+                            : localScanStatus === 'denied'
+                              ? t.studio.lockup.computerFontsDenied
+                              : `${filteredFonts.length} ${language === 'fr' ? 'polices sur cet ordinateur · ↑↓' : 'fonts on this computer · ↑↓'}`}
                       </p>
 
                       <div className="grid grid-cols-2 gap-3 pt-1">
@@ -2119,10 +2697,7 @@ export function StudioApp({
                             className="calm-range"
                           />
                         </div>
-                      </div>
-
-                      <div className="flex items-end justify-between gap-3">
-                        <div className="flex-1">
+                        <div>
                           <div className="flex justify-between text-[11.5px] mb-1.5">
                             <span className="text-[var(--ink-muted)]">{t.studio.lockup.weight}</span>
                             <span className="num-tabular">{activeTextStyle.fontWeight}</span>
@@ -2137,31 +2712,49 @@ export function StudioApp({
                             className="calm-range"
                           />
                         </div>
-                        <div className="flex items-center gap-1.5">
-                          <Tooltip label={t.studio.lockup.uppercase} placement="top">
-                            <button
-                              type="button"
-                              onClick={() => updateActiveTextStyle({ uppercase: !activeTextStyle.uppercase })}
-                              aria-label={t.studio.lockup.uppercase}
-                              className={`btn-soft h-7 px-2.5 rounded-full text-[11.5px] font-medium cursor-pointer ${
-                                activeTextStyle.uppercase
-                                  ? 'bg-[var(--ink)] text-[var(--surface)]'
-                                  : 'bg-[var(--surface-subtle)] text-[var(--ink-muted)]'
-                              }`}
-                            >
-                              AA
-                            </button>
-                          </Tooltip>
-                          <Tooltip label={t.studio.lockup.color} placement="top">
-                            <input
-                              type="color"
-                              value={activeTextStyle.color}
-                              onChange={(e) => updateActiveTextStyle({ color: e.target.value })}
-                              aria-label={t.studio.lockup.color}
-                              className="calm-color w-7 h-7 cursor-pointer shadow-[inset_0_0_0_1px_rgba(0,0,0,0.1)]"
-                            />
-                          </Tooltip>
+                        <div>
+                          <div className="flex justify-between text-[11.5px] mb-1.5">
+                            <span className="text-[var(--ink-muted)]">{t.studio.lockup.lineHeight}</span>
+                            <span className="num-tabular">
+                              {(activeTextStyle.lineHeight ?? (fontTarget === 'brandName' ? 1.06 : 1.25)).toFixed(2)}
+                            </span>
+                          </div>
+                          <input
+                            type="range"
+                            min={0.85}
+                            max={1.8}
+                            step={0.05}
+                            value={activeTextStyle.lineHeight ?? (fontTarget === 'brandName' ? 1.06 : 1.25)}
+                            onChange={(e) => updateActiveTextStyle({ lineHeight: Number(e.target.value) })}
+                            className="calm-range"
+                          />
                         </div>
+                      </div>
+
+                      <div className="flex items-center justify-end gap-1.5 pt-0.5">
+                        <Tooltip label={t.studio.lockup.uppercase} placement="top">
+                          <button
+                            type="button"
+                            onClick={() => updateActiveTextStyle({ uppercase: !activeTextStyle.uppercase })}
+                            aria-label={t.studio.lockup.uppercase}
+                            className={`btn-soft h-7 px-2.5 rounded-full text-[11.5px] font-medium cursor-pointer ${
+                              activeTextStyle.uppercase
+                                ? 'bg-[var(--ink)] text-[var(--surface)]'
+                                : 'bg-[var(--surface-subtle)] text-[var(--ink-muted)]'
+                            }`}
+                          >
+                            AA
+                          </button>
+                        </Tooltip>
+                        <Tooltip label={t.studio.lockup.color} placement="top">
+                          <input
+                            type="color"
+                            value={activeTextStyle.color}
+                            onChange={(e) => updateActiveTextStyle({ color: e.target.value })}
+                            aria-label={t.studio.lockup.color}
+                            className="calm-color w-7 h-7 cursor-pointer shadow-[inset_0_0_0_1px_rgba(0,0,0,0.1)]"
+                          />
+                        </Tooltip>
                       </div>
                     </div>
                   </>
@@ -2253,11 +2846,29 @@ export function StudioApp({
                         </div>
                         <input
                           type="range"
-                          min={12}
-                          max={140}
+                          min={0}
+                          max={180}
                           step={4}
                           value={activeProject.lockup.gap}
                           onChange={(e) => handleUpdateLockup({ gap: Number(e.target.value) })}
+                          className="calm-range"
+                        />
+                      </div>
+                      <div className={activeProject.lockup.showBaseline ? '' : 'opacity-30 cursor-not-allowed'}>
+                        <div className="flex justify-between text-[12px] mb-1.5">
+                          <span className="text-[var(--ink-muted)]">{t.studio.lockup.baselineGap}</span>
+                          <span className="num-tabular">
+                            {activeProject.lockup.showBaseline ? activeProject.lockup.baselineGap : '—'}
+                          </span>
+                        </div>
+                        <input
+                          type="range"
+                          min={-8}
+                          max={120}
+                          step={2}
+                          disabled={!activeProject.lockup.showBaseline}
+                          value={activeProject.lockup.baselineGap}
+                          onChange={(e) => handleUpdateLockup({ baselineGap: Number(e.target.value) })}
                           className="calm-range"
                         />
                       </div>
@@ -2349,9 +2960,13 @@ export function StudioApp({
         open={exportOpen}
         language={language}
         stage={stage}
+        initialTarget={exportInitialTarget}
         project={activeProject}
         graph={graph}
-        onClose={() => setExportOpen(false)}
+        onClose={() => {
+          setExportOpen(false);
+          setExportInitialTarget(null);
+        }}
       />
     </div>
   );

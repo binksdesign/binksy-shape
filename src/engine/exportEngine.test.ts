@@ -10,7 +10,13 @@ import {
 import { generateGridCurves } from './grids';
 import { applyPerspectivePreset, isPerspectiveActive, PERSPECTIVE_PRESETS } from './perspective';
 import { buildPlanarGraph } from './planarBuilder';
-import { buildSymbolPaths, generateExportSvg, LOCKUP_RATIO_PRESETS } from './exportEngine';
+import {
+  buildLockupPackZip,
+  buildSymbolPaths,
+  computeLockupLayout,
+  generateExportSvg,
+  LOCKUP_RATIO_PRESETS,
+} from './exportEngine';
 
 const BASE_EXPORT_OPTS: ExportOptions = {
   target: 'symbol',
@@ -121,5 +127,73 @@ describe('BINKSY SHAPE - Export, Perspective & Project Persistence Conformance',
     });
     expect(legacy.grid.presetId).toBe('sq-pure-4');
     expect(legacy.perspective.enabled).toBe(false);
+    expect(legacy.lockupVariants).toEqual([]);
+  });
+
+  it('supports multiline brand name & baseline, baselineGap spacing, and valid multi-variant ZIP export', async () => {
+    const proj = createProjectDocument('Binksy Studio', 'sq-pure-4', true);
+    const graph = buildPlanarGraph(generateGridCurves(proj.grid));
+
+    proj.lockup.brandName.text = 'BINKSY\nSHAPE';
+    proj.lockup.baseline.text = 'LOGO GRIDS\nPARIS';
+    proj.lockup.showBaseline = true;
+    proj.lockup.baselineGap = 24;
+
+    const layoutA = computeLockupLayout(proj);
+    expect(layoutA.nameLines).toEqual(['BINKSY', 'SHAPE']);
+    expect(layoutA.baselineLines).toEqual(['LOGO GRIDS', 'PARIS']);
+    // Baseline sits strictly below the 2nd line of brand name + baselineGap
+    expect(layoutA.baselineY).toBeGreaterThan(layoutA.nameY + layoutA.nameLineHeight + 20);
+
+    // Increasing baselineGap shifts baselineY cleanly downward
+    proj.lockup.baselineGap = 64;
+    const layoutB = computeLockupLayout(proj);
+    expect(layoutB.baselineY - layoutA.baselineY).toBeGreaterThan(15);
+
+    const svgRes = await generateExportSvg(proj, graph, {
+      ...BASE_EXPORT_OPTS,
+      target: 'fullLogo',
+      background: 'light',
+    });
+    expect(svgRes.svg).toContain('<tspan');
+    expect(svgRes.svg).toContain('BINKSY');
+    expect(svgRes.svg).toContain('SHAPE');
+    expect(svgRes.svg).toContain('LOGO GRIDS');
+    expect(svgRes.svg).toContain('PARIS');
+
+    // Add multiple lockup variants and pack them into a real ZIP archive
+    proj.lockupVariants = [
+      {
+        id: 'v-right',
+        name: 'Horizontal (Droite)',
+        createdAt: new Date().toISOString(),
+        config: { ...JSON.parse(JSON.stringify(proj.lockup)), placement: 'right', ratioPreset: '16:9' },
+      },
+      {
+        id: 'v-bottom',
+        name: 'Empilé (Dessous)',
+        createdAt: new Date().toISOString(),
+        config: { ...JSON.parse(JSON.stringify(proj.lockup)), placement: 'bottom', ratioPreset: '1:1' },
+      },
+    ];
+
+    const pack = await buildLockupPackZip(proj, graph, {
+      ...BASE_EXPORT_OPTS,
+      target: 'lockupPack',
+      format: 'svg',
+    });
+    // 1 symbol + 2 lockup variants = 3 files
+    expect(pack.fileCount).toBe(3);
+    const bytes = new Uint8Array(await pack.blob.arrayBuffer());
+    // PK\x03\x04 local file header magic
+    expect(bytes[0]).toBe(0x50);
+    expect(bytes[1]).toBe(0x4b);
+    expect(bytes[2]).toBe(0x03);
+    expect(bytes[3]).toBe(0x04);
+    // Archive contains filenames for symbol + both variants
+    const textPreview = new TextDecoder('latin1').decode(bytes);
+    expect(textPreview).toContain('00-binksy-studio-symbole.svg');
+    expect(textPreview).toContain('01-binksy-studio-horizontal-droite.svg');
+    expect(textPreview).toContain('02-binksy-studio-empile-dessous.svg');
   });
 });
