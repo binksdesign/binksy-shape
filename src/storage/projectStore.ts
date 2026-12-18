@@ -1,9 +1,11 @@
-import type { LockupConfig, ProjectDocument } from '@/types/project';
-import { createGridConfig, generateGridCurves } from '@/engine/grids';
+import type { CustomGridPreset, LockupConfig, ProjectDocument } from '@/types/project';
+import { createGridConfig, generateGridCurves, getPresetById } from '@/engine/grids';
+import { createDefaultPerspective } from '@/engine/perspective';
 import { buildPlanarGraph, hitTestFace } from '@/engine/planarBuilder';
 
 const PROJECTS_STORAGE_KEY = 'binksy-shape:projects:v1';
 const ACTIVE_ID_STORAGE_KEY = 'binksy-shape:active-project-id';
+const CUSTOM_GRIDS_STORAGE_KEY = 'binksy-shape:custom-grids:v1';
 
 export function makeId(prefix = 'id'): string {
   if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
@@ -26,32 +28,77 @@ export function createDefaultLockup(name = 'SOLARIS'): LockupConfig {
     baselineGap: 14,
     showBaseline: true,
     showRatioFrame: true,
-    backgroundColor: '#F4F4F2',
+    backgroundColor: '#F1F1ED',
     brandName: {
       text: name,
-      fontFamily: 'Outfit',
-      fontWeight: 700,
-      fontSize: 96,
+      fontFamily: 'Archivo Black',
+      fontWeight: 400,
+      fontSize: 92,
       letterSpacing: -2,
       uppercase: true,
-      color: '#161618',
+      color: '#111111',
     },
     baseline: {
       text: 'STUDIO ARCHITECTURE',
       fontFamily: 'JetBrains Mono',
       fontWeight: 500,
-      fontSize: 22,
+      fontSize: 20,
       letterSpacing: 6,
       uppercase: true,
-      color: '#6E6E73',
+      color: '#5A5A5F',
     },
+  };
+}
+
+/** Normalize any persisted/imported ProjectDocument so new fields (perspective, upgraded preset IDs) never crash */
+export function normalizeProjectDocument(raw: Partial<ProjectDocument>): ProjectDocument {
+  const preset = getPresetById(raw.grid?.presetId || 'sq-pure-4');
+  const base = createProjectDocument(
+    String(raw.name || 'Projet'),
+    preset.id,
+    false,
+  );
+  const mergedParams = {
+    ...preset.defaults,
+    ...(raw.grid?.params ?? {}),
+  };
+  return {
+    ...base,
+    ...raw,
+    id: raw.id || base.id,
+    grid: {
+      family: preset.family,
+      presetId: preset.id,
+      params: mergedParams,
+    },
+    primitives: Array.isArray(raw.primitives) ? raw.primitives : [],
+    shapes: Array.isArray(raw.shapes) ? raw.shapes : [],
+    snapshots: Array.isArray(raw.snapshots) ? raw.snapshots : [],
+    perspective: raw.perspective
+      ? {
+          ...createDefaultPerspective(),
+          ...raw.perspective,
+          corners:
+            Array.isArray(raw.perspective.corners) && raw.perspective.corners.length === 4
+              ? raw.perspective.corners
+              : createDefaultPerspective().corners,
+        }
+      : createDefaultPerspective(),
+    lockup: raw.lockup
+      ? {
+          ...base.lockup,
+          ...raw.lockup,
+          brandName: { ...base.lockup.brandName, ...(raw.lockup.brandName ?? {}) },
+          baseline: { ...base.lockup.baseline, ...(raw.lockup.baseline ?? {}) },
+        }
+      : base.lockup,
   };
 }
 
 /** Create a brand-new blank project on a chosen grid preset */
 export function createProjectDocument(
   name: string,
-  presetId = 'sq-4x4',
+  presetId = 'sq-pure-4',
   withStarterShape = false,
 ): ProjectDocument {
   const now = new Date().toISOString();
@@ -59,10 +106,9 @@ export function createProjectDocument(
   const shapes: ProjectDocument['shapes'] = [];
 
   if (withStarterShape) {
-    // Seed a crisp geometric starter mark on the preset so first-time users immediately see merged cells
     const graph = buildPlanarGraph(generateGridCurves(grid));
     const sampleCoords =
-      presetId === 'sq-4x4'
+      grid.presetId === 'sq-pure-4'
         ? [
             { x: 310, y: 215 },
             { x: 500, y: 215 },
@@ -106,6 +152,7 @@ export function createProjectDocument(
     shapes,
     symmetry: 'none',
     globalCornerRadius: 0,
+    perspective: createDefaultPerspective(),
     activeColor: '#EA581D',
     showGrid: true,
     showSnapNodes: true,
@@ -131,22 +178,22 @@ export function duplicateProjectDocument(
 
 export function loadSavedProjects(): ProjectDocument[] {
   if (typeof window === 'undefined') {
-    return [createProjectDocument('Monogramme S', 'mono-s-curve', true)];
+    return [createProjectDocument('Carré Modulaire', 'sq-pure-4', true)];
   }
   try {
     const raw = window.localStorage.getItem(PROJECTS_STORAGE_KEY);
     if (raw) {
       const parsed = JSON.parse(raw);
       if (Array.isArray(parsed) && parsed.length > 0) {
-        return parsed as ProjectDocument[];
+        return parsed.map((item) => normalizeProjectDocument(item));
       }
     }
   } catch {
     // fallback to clean seed
   }
   return [
-    createProjectDocument('Monogramme S', 'mono-s-curve', false),
-    createProjectDocument('Écusson Nord', 'emblem-shield', false),
+    createProjectDocument('Carré 4×4', 'sq-pure-4', false),
+    createProjectDocument('Blason Facettes', 'shield-angular-chevron', false),
   ];
 }
 
@@ -156,7 +203,6 @@ export function persistProjects(projects: ProjectDocument[]): boolean {
     window.localStorage.setItem(PROJECTS_STORAGE_KEY, JSON.stringify(projects));
     return true;
   } catch {
-    // If quota exceeded due to a large embedded sketch image, strip reference dataUrl only as last resort
     try {
       const lean = projects.map((p) => ({
         ...p,
@@ -188,11 +234,34 @@ export function saveActiveProjectId(id: string): void {
   }
 }
 
+export function loadCustomGrids(): CustomGridPreset[] {
+  if (typeof window === 'undefined') return [];
+  try {
+    const raw = window.localStorage.getItem(CUSTOM_GRIDS_STORAGE_KEY);
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      if (Array.isArray(parsed)) return parsed as CustomGridPreset[];
+    }
+  } catch {
+    // ignore
+  }
+  return [];
+}
+
+export function persistCustomGrids(grids: CustomGridPreset[]): void {
+  if (typeof window === 'undefined') return;
+  try {
+    window.localStorage.setItem(CUSTOM_GRIDS_STORAGE_KEY, JSON.stringify(grids));
+  } catch {
+    // ignore
+  }
+}
+
 export function serializeProjectJson(project: ProjectDocument): string {
   return JSON.stringify(
     {
       format: 'binksy-shape-project',
-      version: 1,
+      version: 2,
       project,
     },
     null,
@@ -207,12 +276,11 @@ export function parseProjectJson(raw: string): ProjectDocument | null {
     if (!candidate || typeof candidate !== 'object' || !candidate.grid || !Array.isArray(candidate.shapes)) {
       return null;
     }
-    const now = new Date().toISOString();
+    const normalized = normalizeProjectDocument(candidate);
     return {
-      ...createProjectDocument(String(candidate.name || 'Projet importé'), candidate.grid.presetId || 'sq-4x4'),
-      ...candidate,
+      ...normalized,
       id: makeId('proj'),
-      updatedAt: now,
+      updatedAt: new Date().toISOString(),
     };
   } catch {
     return null;

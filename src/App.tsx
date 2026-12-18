@@ -1,12 +1,15 @@
 import { useCallback, useEffect, useState } from 'react';
-import type { Language, ProjectDocument, ThemeMode } from '@/types/project';
+import type { CustomGridPreset, Language, ProjectDocument, ThemeMode } from '@/types/project';
 import { TRANSLATIONS } from '@/i18n/translations';
 import { arcadeSynth } from '@/audio/arcadeSynth';
 import {
   createProjectDocument,
   duplicateProjectDocument,
   loadActiveProjectId,
+  loadCustomGrids,
   loadSavedProjects,
+  makeId,
+  persistCustomGrids,
   persistProjects,
   saveActiveProjectId,
 } from '@/storage/projectStore';
@@ -50,8 +53,10 @@ export function App() {
   const [theme, setTheme] = useState<ThemeMode>(resolveInitialTheme);
   const [language, setLanguage] = useState<Language>(resolveInitialLanguage);
   const [soundEnabled, setSoundEnabled] = useState<boolean>(() => arcadeSynth.isEnabled());
+  const [customGridSignal, setCustomGridSignal] = useState(0);
 
   const [projects, setProjects] = useState<ProjectDocument[]>(() => loadSavedProjects());
+  const [customGrids, setCustomGrids] = useState<CustomGridPreset[]>(() => loadCustomGrids());
   const [activeProjectId, setActiveProjectId] = useState<string>(() => {
     const loaded = loadSavedProjects();
     const savedId = loadActiveProjectId();
@@ -84,6 +89,10 @@ export function App() {
   }, [projects]);
 
   useEffect(() => {
+    persistCustomGrids(customGrids);
+  }, [customGrids]);
+
+  useEffect(() => {
     saveActiveProjectId(activeProjectId);
   }, [activeProjectId]);
 
@@ -110,7 +119,7 @@ export function App() {
   }, []);
 
   const handleCreateProject = useCallback(
-    (name: string, presetId = 'sq-4x4') => {
+    (name: string, presetId = 'sq-pure-4') => {
       const created = createProjectDocument(name, presetId, false);
       setProjects((prev) => [created, ...prev]);
       setActiveProjectId(created.id);
@@ -119,19 +128,19 @@ export function App() {
     [navigate],
   );
 
-  const handleOpenStudio = useCallback(
-    (presetId?: string) => {
-      if (presetId) {
-        const title =
-          language === 'fr' ? `Piste ${projects.length + 1}` : `Concept ${projects.length + 1}`;
-        const created = createProjectDocument(title, presetId, false);
-        setProjects((prev) => [created, ...prev]);
-        setActiveProjectId(created.id);
-      }
-      navigate('studio');
-    },
-    [language, navigate, projects.length],
-  );
+  const handleOpenStudio = useCallback(() => {
+    navigate('studio');
+  }, [navigate]);
+
+  const handleCreateCustomGridFromHome = useCallback(() => {
+    const title =
+      language === 'fr' ? `Grille ${projects.length + 1}` : `Grid ${projects.length + 1}`;
+    const created = createProjectDocument(title, 'free-blank', false);
+    setProjects((prev) => [created, ...prev]);
+    setActiveProjectId(created.id);
+    setCustomGridSignal((n) => n + 1);
+    navigate('studio');
+  }, [language, navigate, projects.length]);
 
   const handleOpenProject = useCallback(
     (projectId: string) => {
@@ -182,6 +191,25 @@ export function App() {
     [navigate],
   );
 
+  const handleSaveCustomGrid = useCallback(
+    (name: string, project: ProjectDocument) => {
+      const entry: CustomGridPreset = {
+        id: makeId('cgrid'),
+        name: name.trim() || (language === 'fr' ? `Ma grille ${customGrids.length + 1}` : `My grid ${customGrids.length + 1}`),
+        createdAt: new Date().toISOString(),
+        baseGrid: JSON.parse(JSON.stringify(project.grid)),
+        primitives: JSON.parse(JSON.stringify(project.primitives)),
+        symmetry: project.symmetry,
+      };
+      setCustomGrids((prev) => [entry, ...prev]);
+    },
+    [customGrids.length, language],
+  );
+
+  const handleDeleteCustomGrid = useCallback((id: string) => {
+    setCustomGrids((prev) => prev.filter((g) => g.id !== id));
+  }, []);
+
   const handleSoundToggle = useCallback(() => {
     const next = !soundEnabled;
     setSoundEnabled(next);
@@ -203,6 +231,10 @@ export function App() {
         onSoundToggle={handleSoundToggle}
         projects={projects}
         activeProject={activeProject}
+        customGrids={customGrids}
+        customGridSignal={customGridSignal}
+        onSaveCustomGrid={handleSaveCustomGrid}
+        onDeleteCustomGrid={handleDeleteCustomGrid}
         onUpdateProject={handleUpdateProject}
         onSelectProject={setActiveProjectId}
         onCreateProject={handleCreateProject}
@@ -225,11 +257,8 @@ export function App() {
       onSoundToggle={handleSoundToggle}
       projects={projects}
       onOpenStudio={handleOpenStudio}
+      onCreateCustomGrid={handleCreateCustomGridFromHome}
       onOpenProject={handleOpenProject}
-      onDuplicateProject={(id) => {
-        handleDuplicateProject(id);
-        navigate('studio');
-      }}
     />
   );
 }

@@ -2,20 +2,21 @@ interface BrandMarkProps {
   className?: string;
 }
 
-/** Single geometric symmetrical S brand mark for BINKSY SHAPE */
-export function BrandMark({ className = 'w-7 h-7' }: BrandMarkProps) {
+/** Sharp editorial-brutalist geometric square-grid mark for BINKSY SHAPE */
+export function BrandMark({ className = 'w-6 h-6' }: BrandMarkProps) {
   return (
     <svg
-      viewBox="0 0 64 64"
+      viewBox="0 0 32 32"
       fill="none"
       aria-hidden="true"
       className={className}
     >
-      <rect width="64" height="64" rx="14" fill="currentColor" className="text-[var(--ink)]" />
-      <path
-        d="M44 16H25C19.477 16 15 20.477 15 26C15 31.523 19.477 36 25 36H39C40.657 36 42 37.343 42 39C42 40.657 40.657 42 39 42H20L15 48H39C44.523 48 49 43.523 49 38C49 32.477 44.523 28 39 28H25C23.343 28 22 26.657 22 25C22 23.343 23.343 22 25 22H44L49 16H44Z"
-        fill="#EA581D"
-      />
+      <rect width="32" height="32" fill="#111111" />
+      <rect x="0.75" y="0.75" width="30.5" height="30.5" stroke="#2E2E34" strokeWidth="1.5" />
+      <rect x="4" y="4" width="10" height="10" fill="#EA581D" />
+      <rect x="18" y="4" width="10" height="10" stroke="#F4F4F0" strokeWidth="2" />
+      <rect x="4" y="18" width="10" height="10" stroke="#F4F4F0" strokeWidth="2" />
+      <rect x="18" y="18" width="10" height="10" fill="#F4F4F0" />
     </svg>
   );
 }

@@ -3,37 +3,38 @@
 @custom-variant dark (&:where(.dark, .dark *));
 
 :root {
-  --bg: #f1f1ef;
-  --surface: #f9f9f8;
-  --surface-subtle: #e7e7e4;
-  --border: #dcdcd8;
-  --border-strong: #c6c6c0;
-  --ink: #161618;
-  --ink-muted: #5a5a61;
+  --bg: #f1f1ed;
+  --surface: #ffffff;
+  --surface-subtle: #e7e7e2;
+  --border: #d4d4ce;
+  --border-strong: #141414;
+  --ink: #111111;
+  --ink-muted: #5a5a5f;
   --accent: #ea581d;
   --accent-hover: #d14812;
-  --accent-soft: rgba(234, 88, 29, 0.12);
-  --canvas-bg: #fafaf8;
-  --grid-stroke: rgba(22, 22, 24, 0.24);
-  --shadow-tint: rgba(22, 22, 24, 0.08);
-  --font-display: "Outfit", system-ui, -apple-system, sans-serif;
+  --accent-soft: rgba(234, 88, 29, 0.11);
+  --canvas-bg: #ebebe6;
+  --grid-stroke: rgba(17, 17, 17, 0.25);
+  --shadow-tint: rgba(17, 17, 17, 0.1);
+  --font-display: "Archivo Variable", "Archivo Black", system-ui, sans-serif;
+  --font-ui: "Inter", system-ui, -apple-system, sans-serif;
   --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, monospace;
 }
 
 .dark {
-  --bg: #121214;
-  --surface: #1a1a1e;
-  --surface-subtle: #242429;
-  --border: #2c2c33;
-  --border-strong: #3d3d46;
-  --ink: #f3f3f0;
-  --ink-muted: #a1a1aa;
+  --bg: #0c0c0d;
+  --surface: #141416;
+  --surface-subtle: #1d1d21;
+  --border: #2a2a30;
+  --border-strong: #f0f0ec;
+  --ink: #f4f4f0;
+  --ink-muted: #9898a1;
   --accent: #ea581d;
   --accent-hover: #f5682f;
   --accent-soft: rgba(234, 88, 29, 0.18);
-  --canvas-bg: #16161a;
-  --grid-stroke: rgba(243, 243, 240, 0.22);
-  --shadow-tint: rgba(0, 0, 0, 0.4);
+  --canvas-bg: #101012;
+  --grid-stroke: rgba(244, 244, 240, 0.24);
+  --shadow-tint: rgba(0, 0, 0, 0.45);
 }
 
 * {
@@ -41,8 +42,7 @@
 }
 
 html {
-  scroll-behavior: smooth;
-  font-family: var(--font-display);
+  font-family: var(--font-ui);
   background-color: var(--bg);
   color: var(--ink);
   -webkit-font-smoothing: antialiased;
@@ -56,23 +56,40 @@ body {
   color: var(--ink);
 }
 
+/* Editorial Brutalist Extended Black Display Typography */
+.font-brutal {
+  font-family: var(--font-display);
+  font-weight: 900;
+  font-stretch: 125%;
+  font-variation-settings: "wdth" 125, "wght" 900;
+  letter-spacing: -0.03em;
+}
+
+.font-brutal-semi {
+  font-family: var(--font-display);
+  font-weight: 800;
+  font-stretch: 118%;
+  font-variation-settings: "wdth" 118, "wght" 800;
+  letter-spacing: -0.02em;
+}
+
 .font-mono-tech {
   font-family: var(--font-mono);
 }
 
-/* Tactile arcade button press */
+/* Tactile arcade-brutalist press */
 .btn-tactile {
-  transition: transform 120ms cubic-bezier(0.16, 1, 0.3, 1), background-color 150ms ease, border-color 150ms ease, color 150ms ease;
+  transition: transform 90ms cubic-bezier(0.16, 1, 0.3, 1), background-color 120ms ease, border-color 120ms ease, color 120ms ease;
 }
 
 .btn-tactile:active:not(:disabled) {
-  transform: translateY(1px) scale(0.98);
+  transform: translateY(1px);
 }
 
-/* Subtle studio scrollbars */
+/* Minimal brutalist scrollbars */
 ::-webkit-scrollbar {
-  width: 7px;
-  height: 7px;
+  width: 6px;
+  height: 6px;
 }
 
 ::-webkit-scrollbar-track {
@@ -80,42 +97,53 @@ body {
 }
 
 ::-webkit-scrollbar-thumb {
-  background: var(--border-strong);
-  border-radius: 999px;
+  background: var(--border);
 }
 
-/* Custom range sliders styled cleanly in Binks Orange */
+::-webkit-scrollbar-thumb:hover {
+  background: var(--ink-muted);
+}
+
+/* Architectural range sliders */
 input[type="range"].binksy-range {
   -webkit-appearance: none;
   appearance: none;
   width: 100%;
-  height: 4px;
-  border-radius: 999px;
-  background: var(--border-strong);
+  height: 2px;
+  border-radius: 0;
+  background: var(--border);
   outline: none;
 }
 
 input[type="range"].binksy-range::-webkit-slider-thumb {
   -webkit-appearance: none;
   appearance: none;
-  width: 14px;
-  height: 14px;
-  border-radius: 999px;
+  width: 12px;
+  height: 12px;
+  border-radius: 0;
   background: var(--accent);
-  border: 2px solid var(--surface);
-  box-shadow: 0 1px 4px var(--shadow-tint);
+  border: 1.5px solid var(--ink);
   cursor: pointer;
-  transition: transform 120ms ease;
+  transition: transform 100ms ease, background-color 100ms ease;
 }
 
-input[type="range"].binksy-range::-webkit-slider-thumb:hover {
-  transform: scale(1.16);
+input[type="range"].binksy-range:not(:disabled)::-webkit-slider-thumb:hover {
+  transform: scale(1.18);
+  background: var(--ink);
+}
+
+input[type="range"].binksy-range:disabled {
+  cursor: not-allowed;
+  opacity: 0.45;
+}
+
+input[type="range"].binksy-range:disabled::-webkit-slider-thumb {
+  background: var(--border);
+  border-color: var(--ink-muted);
+  cursor: not-allowed;
 }
 
 @media (prefers-reduced-motion: reduce) {
-  html {
-    scroll-behavior: auto;
-  }
   *, *::before, *::after {
     animation-duration: 0.01ms !important;
     animation-iteration-count: 1 !important;

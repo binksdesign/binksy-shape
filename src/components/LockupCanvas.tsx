@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import type { Language, LockupConfig, ProjectDocument } from '@/types/project';
 import { TRANSLATIONS } from '@/i18n/translations';
 import { roundN } from '@/engine/geometry';
-import { buildSymbolPaths, computeLockupLayout, computeSymbolBBox } from '@/engine/exportEngine';
+import { buildSymbolGeometry, computeLockupLayout } from '@/engine/exportEngine';
 import { ensureGoogleFontLoaded } from '@/engine/googleFonts';
 import type { PlanarGraph } from '@/engine/planarBuilder';
 
@@ -45,8 +45,10 @@ export function LockupCanvas({
   }, [lockup.baseline.fontFamily, lockup.showBaseline]);
 
   const layout = useMemo(() => computeLockupLayout(project), [project]);
-  const symbolPaths = useMemo(() => buildSymbolPaths(project, graph), [project, graph]);
-  const bbox = useMemo(() => computeSymbolBBox(project, graph), [project, graph]);
+  const { paths: symbolPaths, bbox } = useMemo(
+    () => buildSymbolGeometry(project, graph, true),
+    [project, graph],
+  );
 
   const symScale = layout.symbolSize / Math.max(bbox.width, bbox.height, 1);
   const symCenterOffsetX = (layout.symbolSize - bbox.width * symScale) / 2;
@@ -58,7 +60,7 @@ export function LockupCanvas({
     try {
       svgRef.current?.setPointerCapture(e.pointerId);
     } catch {
-      // ignore synthetic pointer events
+      // ignore synthetic events
     }
     setDraggingTarget(target);
     dragStartRef.current = {
@@ -77,7 +79,6 @@ export function LockupCanvas({
     let nextX = Math.round(dragStartRef.current.origX + (e.clientX - dragStartRef.current.clientX) * scaleX);
     let nextY = Math.round(dragStartRef.current.origY + (e.clientY - dragStartRef.current.clientY) * scaleY);
 
-    // Smart magnetic axis snap back to zero alignment axes
     let guideX: number | null = null;
     let guideY: number | null = null;
     if (Math.abs(nextX) < 12) {
@@ -119,9 +120,9 @@ export function LockupCanvas({
     <div className="relative flex-1 h-full overflow-hidden bg-[var(--canvas-bg)] flex flex-col items-center justify-center p-4 sm:p-8 select-none">
       <div
         aria-hidden="true"
-        className="pointer-events-none absolute inset-0 opacity-40"
+        className="pointer-events-none absolute inset-0 opacity-35"
         style={{
-          backgroundImage: 'radial-gradient(var(--border-strong) 1px, transparent 1px)',
+          backgroundImage: 'radial-gradient(var(--border) 1px, transparent 1px)',
           backgroundSize: '24px 24px',
         }}
       />
@@ -133,12 +134,11 @@ export function LockupCanvas({
           onPointerMove={handlePointerMove}
           onPointerUp={endDrag}
           onPointerCancel={endDrag}
-          className="w-full max-h-[72dvh] rounded-2xl border border-[var(--border)] shadow-[0_18px_48px_var(--shadow-tint)] touch-none"
+          className="w-full max-h-[70dvh] border border-[var(--border-strong)] touch-none"
           style={{ backgroundColor: lockup.backgroundColor }}
         >
-          {/* Optional ratio frame & golden alignment hairlines */}
           {lockup.showRatioFrame && (
-            <g pointerEvents="none" stroke="#EA581D" strokeOpacity="0.28" strokeWidth="1.5" fill="none">
+            <g pointerEvents="none" stroke="#EA581D" strokeOpacity="0.3" strokeWidth="1.5" fill="none">
               <rect x="40" y="40" width={layout.frameW - 80} height={layout.frameH - 80} strokeDasharray="8 8" />
               <line x1={layout.frameW / 2} y1="24" x2={layout.frameW / 2} y2={layout.frameH - 24} strokeOpacity="0.16" />
               <line x1="24" y1={layout.frameH / 2} x2={layout.frameW - 24} y2={layout.frameH / 2} strokeOpacity="0.16" />
@@ -146,17 +146,16 @@ export function LockupCanvas({
                 x="56"
                 y="70"
                 fill="#EA581D"
-                fillOpacity="0.7"
+                fillOpacity="0.78"
                 fontFamily="JetBrains Mono, monospace"
                 fontSize="18"
                 stroke="none"
               >
-                {lockup.ratioPreset} ({layout.frameW} x {layout.frameH})
+                {lockup.ratioPreset} ({layout.frameW} × {layout.frameH})
               </text>
             </g>
           )}
 
-          {/* Smart magnetic snap hairlines while dragging */}
           {snapGuideX !== null && (
             <line
               x1={snapGuideX}
@@ -182,7 +181,7 @@ export function LockupCanvas({
             />
           )}
 
-          {/* Live synchronized sculpted symbol */}
+          {/* Live synchronized sculpted symbol (with perspective applied if enabled) */}
           <g id="lockup-symbol">
             {symbolPaths.length > 0 ? (
               <g transform={symTransform}>
@@ -203,7 +202,6 @@ export function LockupCanvas({
                   y={layout.symbolY}
                   width={layout.symbolSize}
                   height={layout.symbolSize}
-                  rx="24"
                   fill="none"
                   stroke="#EA581D"
                   strokeWidth="3"
@@ -223,7 +221,6 @@ export function LockupCanvas({
             )}
           </g>
 
-          {/* Draggable Brand Name */}
           <text
             x={layout.textAnchorX}
             y={layout.nameY}
@@ -234,12 +231,11 @@ export function LockupCanvas({
             fontSize={lockup.brandName.fontSize}
             letterSpacing={lockup.brandName.letterSpacing}
             onPointerDown={(e) => startDrag('brand', e)}
-            className="cursor-move hover:opacity-85 transition-opacity"
+            className="cursor-move hover:opacity-80 transition-opacity"
           >
             {nameDisplay || 'BINKSY'}
           </text>
 
-          {/* Draggable Baseline */}
           {lockup.showBaseline && baseDisplay.trim().length > 0 && (
             <text
               x={layout.baselineX}
@@ -251,14 +247,14 @@ export function LockupCanvas({
               fontSize={lockup.baseline.fontSize}
               letterSpacing={lockup.baseline.letterSpacing}
               onPointerDown={(e) => startDrag('baseline', e)}
-              className="cursor-move hover:opacity-85 transition-opacity"
+              className="cursor-move hover:opacity-80 transition-opacity"
             >
               {baseDisplay}
             </text>
           )}
         </svg>
 
-        <p className="mt-3 text-xs font-mono-tech text-[var(--ink-muted)] text-center">
+        <p className="mt-3 text-[11px] font-mono-tech uppercase tracking-wide text-[var(--ink-muted)] text-center">
           {t.studio.lockup.dragHint}
         </p>
       </div>

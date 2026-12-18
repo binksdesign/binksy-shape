@@ -4,15 +4,15 @@ export type StudioStage = 'symbol' | 'lockup';
 
 export type GridFamilyId =
   | 'square'
-  | 'isometric'
-  | 'triangular'
-  | 'hexagonal'
-  | 'golden'
-  | 'sacred'
-  | 'polar'
-  | 'monogram'
+  | 'circle'
   | 'emblem'
-  | 'iconic'
+  | 'pin'
+  | 'diamond'
+  | 'triangle'
+  | 'polygon'
+  | 'star'
+  | 'golden'
+  | 'monogram'
   | 'free';
 
 export type SymmetryMode =
@@ -28,6 +28,7 @@ export type StudioTool =
   | 'shapeBuilder'
   | 'livePaint'
   | 'eraser'
+  | 'perspective'
   | 'drawCircle'
   | 'drawTangentCircle'
   | 'drawLine'
@@ -36,18 +37,20 @@ export type StudioTool =
   | 'pan';
 
 export interface GridParams {
-  density: number;        // 2..12
+  density: number;        // 2..10
   subdivisions: number;   // 1..4
-  angle: number;          // -90..90 degrees
-  rotation: number;       // 0..360 degrees
-  scale: number;          // 0.5..1.25
-  circlesCount: number;   // 1..8
+  angle: number;          // 15..75 degrees
+  rotation: number;       // 0..180 degrees
+  scale: number;          // 0.65..1.15
+  circlesCount: number;   // 1..7
   margin: number;         // 40..220 (in 1000x1000 artboard units)
-  aspectRatio: number;    // 0.6..1.6 (width/height for emblems & monograms)
+  aspectRatio: number;    // 0.6..1.15 (width/height for emblems & monograms)
   includeDiagonals: boolean;
   includeCircles: boolean;
   includeCenterAxes: boolean;
 }
+
+export type GridParamKey = keyof GridParams;
 
 export interface GridConfig {
   family: GridFamilyId;
@@ -103,6 +106,43 @@ export interface MergedLogoShape {
   cornerRadius: number;
 }
 
+export type PerspectivePresetId =
+  | 'flat'
+  | 'isoLeft'
+  | 'isoRight'
+  | 'isoTop'
+  | 'wallLeft'
+  | 'wallRight'
+  | 'floor'
+  | 'italic'
+  | 'custom';
+
+export interface PerspectiveConfig {
+  enabled: boolean;
+  preset: PerspectivePresetId;
+  /** Pitch / top-bottom tilt (-45..45 deg) */
+  tiltX: number;
+  /** Yaw / left-right turn (-45..45 deg) */
+  tiltY: number;
+  /** Horizontal shear / speed slant (-35..35 deg) */
+  skewX: number;
+  /** 2D in-plane rotation (-45..45 deg) */
+  rotateZ: number;
+  /** Projective foreshortening depth (0..100) */
+  depth: number;
+  /** Manual corner pin deltas [TL, TR, BR, BL] in normalized quad space (-0.45..0.45) */
+  corners: [Point2D, Point2D, Point2D, Point2D];
+}
+
+export interface CustomGridPreset {
+  id: string;
+  name: string;
+  createdAt: string;
+  baseGrid: GridConfig;
+  primitives: PrimitiveShape[];
+  symmetry: SymmetryMode;
+}
+
 export type LockupPlacement = 'right' | 'left' | 'bottom' | 'top';
 export type LockupRatioPreset = '1:1' | '1:1.618' | '3:2' | '2:1' | '4:3' | '16:9';
 
@@ -155,6 +195,7 @@ export interface VariantSnapshot {
   shapes: MergedLogoShape[];
   symmetry: SymmetryMode;
   globalCornerRadius: number;
+  perspective?: PerspectiveConfig;
   previewSvg: string;
 }
 
@@ -168,6 +209,7 @@ export interface ProjectDocument {
   shapes: MergedLogoShape[];
   symmetry: SymmetryMode;
   globalCornerRadius: number;
+  perspective: PerspectiveConfig;
   activeColor: string;
   showGrid: boolean;
   showSnapNodes: boolean;

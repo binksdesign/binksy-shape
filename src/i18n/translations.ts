@@ -1,33 +1,22 @@
-import type { GridFamilyId, Language } from '@/types/project';
+import type { GridFamilyId, Language, PerspectivePresetId } from '@/types/project';
 
 export interface Translations {
   brandTag: string;
   nav: {
-    presets: string;
-    workflow: string;
-    projects: string;
     openStudio: string;
+    createGrid: string;
     backHome: string;
+    projects: string;
   };
   landing: {
-    eyebrow: string;
-    headlineStart: string;
-    headlineAccent: string;
-    subtext: string;
-    primaryCta: string;
-    secondaryCta: string;
-    familiesTitle: string;
-    familiesSubtitle: string;
-    openPreset: string;
-    workflowTitle: string;
-    workflowSteps: Array<{ title: string; body: string }>;
-    featuresTitle: string;
-    features: Array<{ title: string; body: string; tag: string }>;
-    recentTitle: string;
-    recentEmpty: string;
-    recentOpen: string;
-    recentDuplicate: string;
-    footerCopy: string;
+    tagline: string;
+    openStudioTitle: string;
+    openStudioSub: string;
+    createGridTitle: string;
+    createGridSub: string;
+    savedProjects: string;
+    resumeLabel: string;
+    newGridLabel: string;
   };
   families: Record<GridFamilyId, { label: string; short: string }>;
   studio: {
@@ -37,6 +26,9 @@ export interface Translations {
     duplicateBtn: string;
     surpriseBtn: string;
     exportBtn: string;
+    createGridBtn: string;
+    hideGrid: string;
+    showGridBtn: string;
     undo: string;
     redo: string;
     reset: string;
@@ -45,6 +37,10 @@ export interface Translations {
     soundOff: string;
     themeLight: string;
     themeDark: string;
+    langSwitch: string;
+    zoomIn: string;
+    zoomOut: string;
+    zoomFit: string;
     tools: {
       shapeBuilder: string;
       shapeBuilderHint: string;
@@ -52,6 +48,8 @@ export interface Translations {
       livePaintHint: string;
       eraser: string;
       eraserHint: string;
+      perspective: string;
+      perspectiveHint: string;
       drawCircle: string;
       drawCircleHint: string;
       drawTangentCircle: string;
@@ -68,6 +66,7 @@ export interface Translations {
     panels: {
       gridTab: string;
       shapeTab: string;
+      perspectiveTab: string;
       refTab: string;
       density: string;
       subdivisions: string;
@@ -80,6 +79,7 @@ export interface Translations {
       diagonals: string;
       guideCircles: string;
       centerAxes: string;
+      notApplicable: string;
       symmetry: string;
       cornerRadius: string;
       fillColor: string;
@@ -97,6 +97,31 @@ export interface Translations {
       referenceOpacity: string;
       referenceScale: string;
       referenceEmpty: string;
+      customBuilderTitle: string;
+      customBuilderHint: string;
+      customSavePlaceholder: string;
+      customSaveBtn: string;
+      customSavedTitle: string;
+      customEmptySaved: string;
+      customAddCircle: string;
+      customAddSquare: string;
+      customAddCross: string;
+      customAddDiag: string;
+      customAddHex: string;
+    };
+    perspective: {
+      title: string;
+      enable: string;
+      activeBanner: string;
+      presets: Record<PerspectivePresetId, string>;
+      tiltX: string;
+      tiltY: string;
+      skewX: string;
+      rotateZ: string;
+      depth: string;
+      reset: string;
+      dragCornersHint: string;
+      needShapesHint: string;
     };
     symmetry: {
       none: string;
@@ -185,153 +210,155 @@ export interface Translations {
       copied: string;
       vectorizing: string;
     };
-    canvasHint: string;
     emptySymbolHint: string;
-    zoomFit: string;
   };
 }
 
 export const TRANSLATIONS: Record<Language, Translations> = {
   fr: {
-    brandTag: 'Atelier de grilles & formes vectorielles',
+    brandTag: 'Grilles vectorielles & Concepteur de forme',
     nav: {
-      presets: 'Grilles',
-      workflow: 'Méthode',
-      projects: 'Projets',
       openStudio: 'Ouvrir l’atelier',
+      createGrid: 'Créer une grille',
       backHome: 'Accueil',
+      projects: 'Projets',
     },
     landing: {
-      eyebrow: 'Studio de construction vectorielle',
-      headlineStart: 'Sculpte tes logos sur',
-      headlineAccent: 'grille.',
-      subtext:
-        'Crée des grilles paramétriques, fusionne tes formes au Concepteur de forme et compose ton logo Google Fonts.',
-      primaryCta: 'Ouvrir l’atelier',
-      secondaryCta: 'Explorer les grilles',
-      familiesTitle: 'Onze familles de grilles prêtes à sculpter',
-      familiesSubtitle:
-        'Clique sur n’importe quelle grille pour ouvrir l’atelier et commencer immédiatement à fusionner tes formes.',
-      openPreset: 'Ouvrir dans l’atelier',
-      workflowTitle: 'De la trame géométrique au logo livrable',
-      workflowSteps: [
-        {
-          title: 'Choisis ou mixe ta grille',
-          body: 'Ajuste densité, cercles, angles, proportions d’emblème ou clique Surprise pour trouver un point de départ inattendu.',
-        },
-        {
-          title: 'Fusionne au Concepteur de forme',
-          body: 'Glisse sur les zones fermées pour les unir, maintiens Alt pour soustraire, active la symétrie live et arrondis les sommets.',
-        },
-        {
-          title: 'Compose ton lockup et exporte',
-          body: 'Associe nom et baseline avec tout Google Fonts, place à la souris selon ton ratio puis exporte en SVG, PNG 4K ou JPEG.',
-        },
-      ],
-      featuresTitle: 'Pensé pour chercher vite et livrer propre',
-      features: [
-        {
-          title: 'Découpe planaire réelle',
-          body: 'Chaque intersection de droites et d’arcs forme une zone fusionnable en contour SVG propre, sans traits internes parasites.',
-          tag: 'Concepteur de forme',
-        },
-        {
-          title: 'Projets locaux duplicables',
-          body: 'Tes pistes sont sauvegardées dans le navigateur. Duplique un projet ou épingle jusqu’à 12 variantes en un clic.',
-          tag: 'Exploration libre',
-        },
-        {
-          title: 'Planche Portfolio & micro-tailles',
-          body: 'Contrôle la lisibilité en 16 px, 32 px et 64 px, affiche tes tracés de construction et exporte en vectoriel prêt pour Illustrator.',
-          tag: 'Livraison pro',
-        },
-      ],
-      recentTitle: 'Tes projets enregistrés sur ce navigateur',
-      recentEmpty: 'Aucun projet sauvegardé pour l’instant. Ouvre l’atelier pour créer ta première piste.',
-      recentOpen: 'Reprendre',
-      recentDuplicate: 'Dupliquer',
-      footerCopy: 'BINKSY SHAPE par Binks Design. Outil web local, sans compte requis.',
+      tagline: 'Grilles géométriques, Concepteur de forme, Perspective & Lockup SVG.',
+      openStudioTitle: 'Ouvrir l’atelier',
+      openStudioSub: 'Choisir une grille parmi 50 modèles et sculpter un logo',
+      createGridTitle: 'Créer une grille',
+      createGridSub: 'Construire sa propre trame vectorielle sur mesure',
+      savedProjects: 'Projets locaux',
+      resumeLabel: 'Reprendre',
+      newGridLabel: 'Sur mesure',
     },
     families: {
-      square: { label: 'Carrée & Modulaire', short: 'Modulaire' },
-      isometric: { label: 'Isométrique & Axo', short: 'Isométrique' },
-      triangular: { label: 'Triangulaire & Diamant', short: 'Triangulaire' },
-      hexagonal: { label: 'Hexagonale & Alvéole', short: 'Hexagonale' },
-      golden: { label: 'Nombre d’Or & Fibonacci', short: 'Nombre d’Or' },
-      sacred: { label: 'Cercles & Géométrie sacrée', short: 'Cercles' },
-      polar: { label: 'Polaire & Radiale', short: 'Polaire' },
-      monogram: { label: 'Monogramme & Lettrage', short: 'Monogramme' },
+      square: { label: 'Carrés & Modulaires', short: 'Carrés' },
+      circle: { label: 'Cercles & Anneaux', short: 'Cercles' },
       emblem: { label: 'Emblèmes & Blasons', short: 'Emblèmes' },
-      iconic: { label: 'Grilles Cultes & Pixel', short: 'Cultes' },
-      free: { label: 'Construction libre', short: 'Libre' },
+      pin: { label: 'Gouttes & Pins', short: 'Pins' },
+      diamond: { label: 'Diamants & Losanges', short: 'Diamants' },
+      triangle: { label: 'Triangles & Pyramides', short: 'Triangles' },
+      polygon: { label: 'Polygones & Iso', short: 'Polygones' },
+      star: { label: 'Étoiles & Rayons', short: 'Étoiles' },
+      golden: { label: 'Nombre d’Or & Sacrée', short: 'Or / Sacrée' },
+      monogram: { label: 'Monogrammes & Icônes', short: 'Monogrammes' },
+      free: { label: 'Sur mesure & Mes grilles', short: 'Sur mesure' },
     },
     studio: {
-      modeSymbol: '1. Symbole',
-      modeLockup: '2. Lockup & Typo',
+      modeSymbol: '01 Symbole',
+      modeLockup: '02 Lockup & Typo',
       projectsBtn: 'Projets',
       duplicateBtn: 'Dupliquer',
       surpriseBtn: 'Surprise',
       exportBtn: 'Exporter',
+      createGridBtn: 'Créer une grille',
+      hideGrid: 'Masquer la grille',
+      showGridBtn: 'Afficher la grille',
       undo: 'Annuler',
       redo: 'Rétablir',
       reset: 'Réinitialiser',
       clearShapes: 'Vider le symbole',
       soundOn: 'Sons arcade actifs',
       soundOff: 'Sons arcade coupés',
-      themeLight: 'Mode clair',
-      themeDark: 'Mode sombre',
+      themeLight: 'Passer en mode clair',
+      themeDark: 'Passer en mode sombre',
+      langSwitch: 'Changer de langue (FR/EN)',
+      zoomIn: 'Zoom avant',
+      zoomOut: 'Zoom arrière',
+      zoomFit: 'Recentrer la vue',
       tools: {
-        shapeBuilder: 'Concepteur de forme (M)',
-        shapeBuilderHint: 'Glisse sur plusieurs zones pour fusionner. Maintiens Alt pour retirer.',
-        livePaint: 'Pot de peinture (K)',
-        livePaintHint: 'Clique sur une zone fermée pour la remplir avec la couleur active.',
-        eraser: 'Gomme de zones (E)',
-        eraserHint: 'Clique ou glisse pour effacer une zone du symbole.',
-        drawCircle: 'Cercle magnétique (C)',
+        shapeBuilder: 'Concepteur de forme',
+        shapeBuilderHint: 'Clic sur case vide = ajouter · Clic sur case remplie = supprimer · Glisser = fusionner (Alt = retirer).',
+        livePaint: 'Pot de peinture',
+        livePaintHint: 'Clique sur une zone pour remplir ou changer sa couleur.',
+        eraser: 'Gomme de zones',
+        eraserHint: 'Clique ou glisse pour effacer des zones du symbole.',
+        perspective: 'Outil Perspective',
+        perspectiveHint: 'Tire les 4 poignées d’angle sur le canevas ou choisis un preset de perspective.',
+        drawCircle: 'Cercle magnétique',
         drawCircleHint: 'Clique le centre puis glisse pour poser un cercle aimanté à la grille.',
-        drawTangentCircle: 'Cercle tangent / 2 points (T)',
-        drawTangentCircleHint: 'Glisse entre deux nœuds pour créer un cercle inscrit sur leur diamètre.',
-        drawLine: 'Droite de construction (L)',
+        drawTangentCircle: 'Cercle 2 points / tangent',
+        drawTangentCircleHint: 'Glisse entre deux nœuds pour inscrire un cercle sur leur diamètre.',
+        drawLine: 'Droite de construction',
         drawLineHint: 'Glisse d’un nœud à un autre pour découper de nouvelles zones.',
-        drawRect: 'Rectangle magnétique (R)',
-        drawRectHint: 'Glisse pour ajouter un cadre de construction aimanté.',
-        drawPolygon: 'Polygone magnétique (P)',
+        drawRect: 'Rectangle / Carré magnétique',
+        drawRectHint: 'Glisse pour ajouter un rectangle aimanté à ta grille.',
+        drawPolygon: 'Polygone magnétique',
         drawPolygonHint: 'Glisse depuis le centre pour poser un hexagone de construction.',
-        pan: 'Déplacer le canevas (H / Espace)',
-        panHint: 'Glisse pour déplacer la vue, molette pour zoomer.',
+        pan: 'Déplacer le canevas',
+        panHint: 'Glisse pour déplacer la vue (ou maintiens Espace), molette pour zoomer.',
       },
       panels: {
         gridTab: 'Grille',
         shapeTab: 'Symbole',
+        perspectiveTab: 'Perspective',
         refTab: 'Croquis',
         density: 'Densité',
         subdivisions: 'Subdivisions',
         angle: 'Angle',
         rotation: 'Rotation',
         scale: 'Échelle',
-        circles: 'Cercles',
+        circles: 'Nb cercles',
         margin: 'Marge',
         proportion: 'Proportion',
         diagonals: 'Diagonales',
         guideCircles: 'Cercles guides',
         centerAxes: 'Axes centraux',
+        notApplicable: 'Inactif sur cette grille',
         symmetry: 'Symétrie temps réel',
         cornerRadius: 'Arrondi des coins',
-        fillColor: 'Couleur de remplissage',
-        showGrid: 'Afficher la grille',
+        fillColor: 'Couleur active',
+        showGrid: 'Grille visible',
         showNodes: 'Nœuds magnétiques',
-        portfolioSheet: 'Mode Planche Portfolio',
+        portfolioSheet: 'Planche Portfolio',
         microPreview: 'Test micro-tailles',
-        primitivesCount: 'Formes ajoutées',
-        clearPrimitives: 'Effacer ajouts',
-        regionsCount: 'zones détectées',
-        shapesCount: 'formes actives',
+        primitivesCount: 'Tracés ajoutés',
+        clearPrimitives: 'Tout effacer',
+        regionsCount: 'zones',
+        shapesCount: 'formes',
         referenceUpload: 'Importer croquis (PNG/JPG/SVG)',
         referenceReplace: 'Remplacer le croquis',
         referenceRemove: 'Retirer le croquis',
         referenceOpacity: 'Opacité du croquis',
         referenceScale: 'Taille du croquis',
-        referenceEmpty: 'Glisse ou importe un croquis pour construire ta grille et ton logo par-dessus.',
+        referenceEmpty: 'Importe un croquis ou une référence pour construire ta grille par-dessus.',
+        customBuilderTitle: 'Atelier de création de grille',
+        customBuilderHint: 'Trace des cercles, droites, rectangles ou ajoute des blocs ci-dessous, puis enregistre ta grille.',
+        customSavePlaceholder: 'Nom de ma grille...',
+        customSaveBtn: 'Enregistrer',
+        customSavedTitle: 'Mes grilles enregistrées',
+        customEmptySaved: 'Aucune grille enregistrée pour l’instant.',
+        customAddCircle: '+ Cercle',
+        customAddSquare: '+ Carré',
+        customAddCross: '+ Croix',
+        customAddDiag: '+ Diagonales',
+        customAddHex: '+ Hexagone',
+      },
+      perspective: {
+        title: 'Projection & Perspective vectorielle',
+        enable: 'Activer la perspective',
+        activeBanner: 'Perspective active — Cliquer pour ajuster la cage (W)',
+        presets: {
+          flat: 'Plat',
+          isoLeft: 'Iso Gauche',
+          isoRight: 'Iso Droite',
+          isoTop: 'Iso Dessus',
+          wallLeft: 'Mur Gauche',
+          wallRight: 'Mur Droit',
+          floor: 'Sol / Horizon',
+          italic: 'Vitesse',
+          custom: 'Libre',
+        },
+        tiltX: 'Inclinaison X (Profondeur V)',
+        tiltY: 'Inclinaison Y (Angle H)',
+        skewX: 'Cisaillement / Italique',
+        rotateZ: 'Rotation 2D',
+        depth: 'Fuite perspective',
+        reset: 'Remettre à plat',
+        dragCornersHint: 'Active l’outil Perspective (W) pour tirer librement les 4 coins sur le canevas.',
+        needShapesHint: 'Sculpte d’abord au moins une zone sur la grille pour voir la perspective.',
       },
       symmetry: {
         none: 'Aucune',
@@ -343,12 +370,12 @@ export const TRANSLATIONS: Record<Language, Translations> = {
         radial8: 'Radial 8',
       },
       snapshots: {
-        title: 'Variantes du projet',
-        pin: 'Épingler piste',
-        empty: 'Épingle tes bonnes pistes ici pour comparer sans risque.',
-        restore: 'Charger',
-        delete: 'Supprimer',
-        limitReached: 'Limite de 12 variantes atteinte pour ce projet.',
+        title: 'Variantes',
+        pin: 'Épingler',
+        empty: 'Épingle jusqu’à 12 variantes pour comparer sans risque.',
+        restore: 'Charger cette variante',
+        delete: 'Supprimer cette variante',
+        limitReached: 'Limite de 12 variantes atteinte.',
       },
       lockup: {
         brandName: 'Nom de marque',
@@ -356,33 +383,33 @@ export const TRANSLATIONS: Record<Language, Translations> = {
         showBaseline: 'Afficher la baseline',
         placement: 'Disposition',
         placements: {
-          right: 'À droite',
-          left: 'À gauche',
-          bottom: 'En dessous',
-          top: 'Au-dessus',
+          right: 'Droite',
+          left: 'Gauche',
+          bottom: 'Dessous',
+          top: 'Dessus',
         },
         ratioPreset: 'Ratio du cadre',
-        showRatioFrame: 'Afficher les repères de ratio',
-        symbolScale: 'Taille du symbole',
-        gap: 'Espacement symbole / texte',
+        showRatioFrame: 'Repères de ratio',
+        symbolScale: 'Taille symbole',
+        gap: 'Espacement',
         fontSearch: 'Rechercher dans Google Fonts...',
         allCategories: 'Toutes',
         weight: 'Graisse',
         size: 'Taille',
         tracking: 'Interlettrage',
         uppercase: 'Majuscules',
-        color: 'Couleur',
+        color: 'Couleur texte',
         canvasBg: 'Fond de prévisualisation',
-        resetPositions: 'Recentrer automatiquement',
-        dragHint: 'Déplace directement le texte ou la baseline à la souris sur le canevas.',
-        catalogLoading: 'Chargement du catalogue Google Fonts...',
+        resetPositions: 'Recentrer auto',
+        dragHint: 'Déplace directement le nom ou la baseline à la souris sur le canevas.',
+        catalogLoading: 'Chargement Google Fonts...',
         catalogLoaded: 'polices Google disponibles',
         catalogFallback: 'Sélection Google Fonts intégrée',
       },
       projects: {
-        title: 'Mes projets locaux',
-        subtitle: 'Sauvegarde automatique dans ce navigateur. Duplique un projet pour explorer une autre direction.',
-        newProject: 'Nouveau projet',
+        title: 'Projets locaux',
+        subtitle: 'Sauvegarde automatique dans le navigateur. Duplique un projet pour explorer une autre piste.',
+        newProject: 'Nouveau',
         importJson: 'Importer .json',
         exportJson: 'Exporter .json',
         duplicate: 'Dupliquer',
@@ -396,146 +423,112 @@ export const TRANSLATIONS: Record<Language, Translations> = {
         copySuffix: 'Copie',
       },
       exportModal: {
-        title: 'Exporter ta création',
-        target: 'Contenu à exporter',
+        title: 'Exporter',
+        target: 'Cible',
         targets: {
           grid: 'Grille seule',
           symbol: 'Symbole seul',
-          fullLogo: 'Logo complet (Lockup)',
+          fullLogo: 'Logo complet',
           portfolio: 'Planche Portfolio',
         },
         format: 'Format',
-        svgTextMode: 'Typographie dans le SVG',
+        svgTextMode: 'Typographie SVG',
         svgEditable: 'Texte éditable',
         svgOutlines: 'Tracés vectorisés',
-        svgOutlinesNote: 'Convertit le nom et la baseline en courbes pures pour Illustrator.',
-        resolution: 'Résolution raster',
+        svgOutlinesNote: 'Convertit le nom et la baseline en courbes vectorielles pour Illustrator.',
+        resolution: 'Résolution',
         background: 'Arrière-plan',
         bgTransparent: 'Transparent',
         bgLight: 'Clair',
         bgDark: 'Sombre',
-        bgCustom: 'Personnalisé',
+        bgCustom: 'Perso',
         download: 'Télécharger',
         copySvg: 'Copier le SVG',
         copied: 'SVG copié',
-        vectorizing: 'Vectorisation des polices...',
+        vectorizing: 'Vectorisation...',
       },
-      canvasHint: 'Glisse sur les zones pour fusionner (Alt pour retirer) · Espace pour déplacer · Molette pour zoomer',
-      emptySymbolHint: 'Clique ou glisse sur les zones de la grille pour sculpter ton symbole',
-      zoomFit: 'Ajuster la vue',
+      emptySymbolHint: 'Clique ou glisse sur la grille pour sculpter ton logo',
     },
   },
   en: {
-    brandTag: 'Vector logo grid & shape studio',
+    brandTag: 'Vector logo grids & Shape Builder',
     nav: {
-      presets: 'Grids',
-      workflow: 'Workflow',
-      projects: 'Projects',
-      openStudio: 'Open studio',
+      openStudio: 'Open Studio',
+      createGrid: 'Create Grid',
       backHome: 'Home',
+      projects: 'Projects',
     },
     landing: {
-      eyebrow: 'Geometric construction studio',
-      headlineStart: 'Sculpt logos on',
-      headlineAccent: 'grids.',
-      subtext:
-        'Build parametric grids, merge forms with a real Shape Builder, and compose Google Fonts lockups.',
-      primaryCta: 'Open studio',
-      secondaryCta: 'Browse grids',
-      familiesTitle: 'Eleven grid families ready to sculpt',
-      familiesSubtitle:
-        'Pick any grid family to jump straight into the canvas and start merging clean vector forms.',
-      openPreset: 'Open in studio',
-      workflowTitle: 'From construction grid to production mark',
-      workflowSteps: [
-        {
-          title: 'Pick or remix a grid',
-          body: 'Tune density, circles, angles, emblem proportions, or hit Surprise to spark an unexpected starting geometry.',
-        },
-        {
-          title: 'Merge with Shape Builder',
-          body: 'Drag across enclosed cells to unite them, hold Alt to subtract, toggle live symmetry, and round sharp corners.',
-        },
-        {
-          title: 'Set the lockup and export',
-          body: 'Pair brand name and baseline using the full Google Fonts catalog, drag freely with smart snapping, and export SVG, 4K PNG, or JPEG.',
-        },
-      ],
-      featuresTitle: 'Built for fearless exploration and clean delivery',
-      features: [
-        {
-          title: 'True planar subdivision',
-          body: 'Every line and arc intersection generates a mergeable cell that outputs clean unified SVG contours with no internal seam lines.',
-          tag: 'Shape Builder',
-        },
-        {
-          title: 'Local duplicable projects',
-          body: 'All work saves automatically in your browser. Duplicate a project or pin up to 12 snapshots in one click.',
-          tag: 'Rapid iteration',
-        },
-        {
-          title: 'Portfolio sheet & micro checks',
-          body: 'Inspect legibility at 16 px, 32 px, and 64 px, display construction geometry, and export Illustrator-ready vectors.',
-          tag: 'Studio export',
-        },
-      ],
-      recentTitle: 'Your projects saved in this browser',
-      recentEmpty: 'No saved projects yet. Open the studio to create your first logo exploration.',
-      recentOpen: 'Resume',
-      recentDuplicate: 'Duplicate',
-      footerCopy: 'BINKSY SHAPE by Binks Design. Runs locally in your browser, no account needed.',
+      tagline: 'Parametric logo grids, Shape Builder, Vector Perspective & Google Fonts Lockup.',
+      openStudioTitle: 'Open Studio',
+      openStudioSub: 'Pick from 50 architectural grids and sculpt a clean vector mark',
+      createGridTitle: 'Create Grid',
+      createGridSub: 'Build your own custom construction grid from scratch',
+      savedProjects: 'Local projects',
+      resumeLabel: 'Resume',
+      newGridLabel: 'Custom',
     },
     families: {
-      square: { label: 'Square & Modular', short: 'Modular' },
-      isometric: { label: 'Isometric & Axonometric', short: 'Isometric' },
-      triangular: { label: 'Triangular & Diamond', short: 'Triangular' },
-      hexagonal: { label: 'Hexagonal & Honeycomb', short: 'Hexagonal' },
-      golden: { label: 'Golden Ratio & Fibonacci', short: 'Golden Ratio' },
-      sacred: { label: 'Modular & Sacred Circles', short: 'Circles' },
-      polar: { label: 'Polar & Radial', short: 'Polar' },
-      monogram: { label: 'Monogram & Lettering', short: 'Monogram' },
+      square: { label: 'Squares & Modular', short: 'Squares' },
+      circle: { label: 'Circles & Rings', short: 'Circles' },
       emblem: { label: 'Emblems & Shields', short: 'Emblems' },
-      iconic: { label: 'Iconic & Pixel Grids', short: 'Iconic' },
-      free: { label: 'Free Construction', short: 'Freeform' },
+      pin: { label: 'Pins & Drops', short: 'Pins' },
+      diamond: { label: 'Diamonds & Gems', short: 'Diamonds' },
+      triangle: { label: 'Triangles & Peaks', short: 'Triangles' },
+      polygon: { label: 'Polygons & Iso', short: 'Polygons' },
+      star: { label: 'Stars & Rays', short: 'Stars' },
+      golden: { label: 'Golden & Sacred', short: 'Golden' },
+      monogram: { label: 'Monograms & Icons', short: 'Monogram' },
+      free: { label: 'Custom & My Grids', short: 'Custom' },
     },
     studio: {
-      modeSymbol: '1. Symbol',
-      modeLockup: '2. Lockup & Type',
+      modeSymbol: '01 Symbol',
+      modeLockup: '02 Lockup & Type',
       projectsBtn: 'Projects',
       duplicateBtn: 'Duplicate',
       surpriseBtn: 'Surprise',
       exportBtn: 'Export',
+      createGridBtn: 'Create Grid',
+      hideGrid: 'Hide grid',
+      showGridBtn: 'Show grid',
       undo: 'Undo',
       redo: 'Redo',
       reset: 'Reset',
       clearShapes: 'Clear symbol',
-      soundOn: 'Arcade audio on',
-      soundOff: 'Arcade audio muted',
-      themeLight: 'Light mode',
-      themeDark: 'Dark mode',
+      soundOn: 'Arcade sound on',
+      soundOff: 'Arcade sound muted',
+      themeLight: 'Switch to light mode',
+      themeDark: 'Switch to dark mode',
+      langSwitch: 'Switch language (FR/EN)',
+      zoomIn: 'Zoom in',
+      zoomOut: 'Zoom out',
+      zoomFit: 'Reset view',
       tools: {
-        shapeBuilder: 'Shape Builder (M)',
-        shapeBuilderHint: 'Drag across cells to merge. Hold Alt to subtract.',
-        livePaint: 'Live Paint Bucket (K)',
-        livePaintHint: 'Click any enclosed cell to fill with the active color.',
-        eraser: 'Region Eraser (E)',
-        eraserHint: 'Click or drag to remove cells from your symbol.',
-        drawCircle: 'Magnetic Circle (C)',
+        shapeBuilder: 'Shape Builder',
+        shapeBuilderHint: 'Click empty cell = fill · Click filled cell = delete · Drag = merge (Alt = subtract).',
+        livePaint: 'Live Paint Bucket',
+        livePaintHint: 'Click any closed region to fill or recolor it.',
+        eraser: 'Region Eraser',
+        eraserHint: 'Click or drag to delete cells from your symbol.',
+        perspective: 'Perspective Tool',
+        perspectiveHint: 'Drag the 4 corner handles directly on the canvas or apply a perspective preset.',
+        drawCircle: 'Magnetic Circle',
         drawCircleHint: 'Click center and drag to snap a construction circle to grid nodes.',
-        drawTangentCircle: '2-Point / Tangent Circle (T)',
-        drawTangentCircleHint: 'Drag between two grid nodes to inscribe a circle across their diameter.',
-        drawLine: 'Construction Line (L)',
+        drawTangentCircle: '2-Point Circle',
+        drawTangentCircleHint: 'Drag between two nodes to inscribe a circle across their diameter.',
+        drawLine: 'Construction Line',
         drawLineHint: 'Drag from node to node to slice new planar regions.',
-        drawRect: 'Magnetic Rectangle (R)',
-        drawRectHint: 'Drag to place a snapped construction rectangle.',
-        drawPolygon: 'Magnetic Polygon (P)',
+        drawRect: 'Magnetic Rectangle',
+        drawRectHint: 'Drag to add a snapped construction rectangle.',
+        drawPolygon: 'Magnetic Polygon',
         drawPolygonHint: 'Drag from center to place a snapped construction hexagon.',
-        pan: 'Pan Canvas (H / Space)',
-        panHint: 'Drag to pan, scroll wheel to zoom.',
+        pan: 'Pan Canvas',
+        panHint: 'Drag to pan (or hold Space), scroll wheel to zoom.',
       },
       panels: {
         gridTab: 'Grid',
         shapeTab: 'Symbol',
+        perspectiveTab: 'Perspective',
         refTab: 'Sketch',
         density: 'Density',
         subdivisions: 'Subdivisions',
@@ -548,23 +541,59 @@ export const TRANSLATIONS: Record<Language, Translations> = {
         diagonals: 'Diagonals',
         guideCircles: 'Guide circles',
         centerAxes: 'Center axes',
+        notApplicable: 'Not applicable to this grid',
         symmetry: 'Live symmetry',
         cornerRadius: 'Corner rounding',
-        fillColor: 'Fill color',
-        showGrid: 'Show grid',
+        fillColor: 'Active color',
+        showGrid: 'Grid visible',
         showNodes: 'Snap nodes',
-        portfolioSheet: 'Portfolio Sheet mode',
+        portfolioSheet: 'Portfolio Sheet',
         microPreview: 'Micro-size test',
         primitivesCount: 'Added shapes',
         clearPrimitives: 'Clear added',
-        regionsCount: 'regions detected',
-        shapesCount: 'active shapes',
-        referenceUpload: 'Upload sketch (PNG/JPG/SVG)',
+        regionsCount: 'cells',
+        shapesCount: 'shapes',
+        referenceUpload: 'Import sketch (PNG/JPG/SVG)',
         referenceReplace: 'Replace sketch',
         referenceRemove: 'Remove sketch',
         referenceOpacity: 'Sketch opacity',
         referenceScale: 'Sketch scale',
-        referenceEmpty: 'Drop or import a sketch to build your grid and logo right over it.',
+        referenceEmpty: 'Import a sketch or reference image to trace your grid over it.',
+        customBuilderTitle: 'Custom Grid Builder',
+        customBuilderHint: 'Draw circles, lines, squares or insert quick blocks below, then save your grid.',
+        customSavePlaceholder: 'My custom grid name...',
+        customSaveBtn: 'Save grid',
+        customSavedTitle: 'My saved grids',
+        customEmptySaved: 'No saved custom grids yet.',
+        customAddCircle: '+ Circle',
+        customAddSquare: '+ Square',
+        customAddCross: '+ Cross',
+        customAddDiag: '+ Diagonals',
+        customAddHex: '+ Hexagon',
+      },
+      perspective: {
+        title: 'Vector Perspective & Projection',
+        enable: 'Enable perspective',
+        activeBanner: 'Perspective active — Click to adjust cage (W)',
+        presets: {
+          flat: 'Flat',
+          isoLeft: 'Iso Left',
+          isoRight: 'Iso Right',
+          isoTop: 'Iso Top',
+          wallLeft: 'Left Wall',
+          wallRight: 'Right Wall',
+          floor: 'Horizon',
+          italic: 'Slant',
+          custom: 'Custom',
+        },
+        tiltX: 'Tilt X (Vertical pitch)',
+        tiltY: 'Tilt Y (Horizontal yaw)',
+        skewX: 'Shear / Italic',
+        rotateZ: '2D Rotation',
+        depth: 'Perspective depth',
+        reset: 'Reset to flat',
+        dragCornersHint: 'Select Perspective Tool (W) to drag the 4 corner handles directly on canvas.',
+        needShapesHint: 'Sculpt at least one shape on the grid first to preview perspective.',
       },
       symmetry: {
         none: 'None',
@@ -576,12 +605,12 @@ export const TRANSLATIONS: Record<Language, Translations> = {
         radial8: 'Radial 8',
       },
       snapshots: {
-        title: 'Project snapshots',
-        pin: 'Pin variant',
-        empty: 'Pin promising directions here so you can compare and switch safely.',
-        restore: 'Load',
-        delete: 'Delete',
-        limitReached: 'Reached the 12-snapshot limit for this project.',
+        title: 'Variants',
+        pin: 'Pin',
+        empty: 'Pin up to 12 variants to compare directions safely.',
+        restore: 'Load variant',
+        delete: 'Delete variant',
+        limitReached: '12-variant limit reached.',
       },
       lockup: {
         brandName: 'Brand name',
@@ -595,27 +624,27 @@ export const TRANSLATIONS: Record<Language, Translations> = {
           top: 'Top',
         },
         ratioPreset: 'Frame ratio',
-        showRatioFrame: 'Show ratio guides',
+        showRatioFrame: 'Ratio guides',
         symbolScale: 'Symbol size',
-        gap: 'Symbol / text spacing',
+        gap: 'Spacing',
         fontSearch: 'Search Google Fonts...',
         allCategories: 'All',
         weight: 'Weight',
         size: 'Size',
         tracking: 'Tracking',
         uppercase: 'Uppercase',
-        color: 'Color',
+        color: 'Text color',
         canvasBg: 'Preview background',
-        resetPositions: 'Reset auto alignment',
-        dragHint: 'Drag brand name or baseline directly with your mouse on the canvas.',
-        catalogLoading: 'Loading Google Fonts catalog...',
-        catalogLoaded: 'Google Fonts available',
-        catalogFallback: 'Built-in Google Fonts selection',
+        resetPositions: 'Auto align',
+        dragHint: 'Drag brand name or baseline directly with your mouse on canvas.',
+        catalogLoading: 'Loading Google Fonts...',
+        catalogLoaded: 'Google Fonts ready',
+        catalogFallback: 'Built-in Google Fonts list',
       },
       projects: {
         title: 'Local projects',
-        subtitle: 'Saved automatically in this browser. Duplicate any project to explore another direction.',
-        newProject: 'New project',
+        subtitle: 'Saved automatically in your browser. Duplicate a project to branch an exploration.',
+        newProject: 'New',
         importJson: 'Import .json',
         exportJson: 'Export .json',
         duplicate: 'Duplicate',
@@ -629,20 +658,20 @@ export const TRANSLATIONS: Record<Language, Translations> = {
         copySuffix: 'Copy',
       },
       exportModal: {
-        title: 'Export creation',
-        target: 'What to export',
+        title: 'Export',
+        target: 'Target',
         targets: {
           grid: 'Grid only',
           symbol: 'Symbol only',
-          fullLogo: 'Full logo (Lockup)',
+          fullLogo: 'Full logo',
           portfolio: 'Portfolio Sheet',
         },
         format: 'Format',
-        svgTextMode: 'SVG typography mode',
+        svgTextMode: 'SVG typography',
         svgEditable: 'Editable text',
         svgOutlines: 'Vector outlines',
-        svgOutlinesNote: 'Converts brand name and baseline to pure vector paths for Illustrator.',
-        resolution: 'Raster resolution',
+        svgOutlinesNote: 'Converts brand name and baseline into pure Illustrator vector curves.',
+        resolution: 'Resolution',
         background: 'Background',
         bgTransparent: 'Transparent',
         bgLight: 'Light',
@@ -651,11 +680,9 @@ export const TRANSLATIONS: Record<Language, Translations> = {
         download: 'Download',
         copySvg: 'Copy SVG',
         copied: 'SVG copied',
-        vectorizing: 'Vectorizing fonts...',
+        vectorizing: 'Vectorizing...',
       },
-      canvasHint: 'Drag cells to merge (Alt to subtract) · Space to pan · Scroll to zoom',
-      emptySymbolHint: 'Click or drag across grid cells to sculpt your symbol',
-      zoomFit: 'Fit view',
+      emptySymbolHint: 'Click or drag across grid cells to sculpt your logo',
     },
   },
 };

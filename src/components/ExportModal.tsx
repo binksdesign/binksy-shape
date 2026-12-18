@@ -12,6 +12,7 @@ import { TRANSLATIONS } from '@/i18n/translations';
 import { generateExportSvg, rasterizeSvg, triggerFileDownload } from '@/engine/exportEngine';
 import type { PlanarGraph } from '@/engine/planarBuilder';
 import { arcadeSynth } from '@/audio/arcadeSynth';
+import { Tooltip } from './Tooltip';
 
 interface ExportModalProps {
   open: boolean;
@@ -37,7 +38,7 @@ export function ExportModal({
     svgTextMode: 'editable',
     scale: 2,
     background: 'transparent',
-    customBackground: '#F4F4F2',
+    customBackground: '#F1F1ED',
     includeGridInSymbol: false,
     gridStrokeColor: '#8E8E93',
     jpegQuality: 0.94,
@@ -59,7 +60,6 @@ export function ExportModal({
   useEffect(() => {
     if (!open) return;
     let cancelled = false;
-    // Preview uses fast editable mode to stay instant while toggling options
     generateExportSvg(project, graph, { ...options, svgTextMode: 'editable' }).then((res) => {
       if (cancelled) return;
       setPreviewSvg(res.svg);
@@ -88,10 +88,10 @@ export function ExportModal({
       } else {
         const bgFallback =
           options.background === 'dark'
-            ? '#131315'
+            ? '#111111'
             : options.background === 'custom'
               ? options.customBackground
-              : '#F4F4F2';
+              : '#F1F1ED';
         const blob = await rasterizeSvg(
           res.svg,
           res.width,
@@ -101,7 +101,10 @@ export function ExportModal({
           options.jpegQuality,
           bgFallback,
         );
-        triggerFileDownload(blob, `${slug}-${options.scale}x.${options.format === 'jpeg' ? 'jpg' : 'png'}`);
+        triggerFileDownload(
+          blob,
+          `${slug}-${options.scale}x.${options.format === 'jpeg' ? 'jpg' : 'png'}`,
+        );
       }
       arcadeSynth.playExport();
     } finally {
@@ -127,30 +130,32 @@ export function ExportModal({
 
   return (
     <div
-      className="fixed inset-0 z-50 bg-black/55 backdrop-blur-xs flex items-center justify-center p-4"
+      className="fixed inset-0 z-50 bg-black/65 flex items-center justify-center p-4"
       onClick={onClose}
     >
       <div
-        className="w-full max-w-[880px] max-h-[88dvh] rounded-2xl border border-[var(--border)] bg-[var(--surface)] text-[var(--ink)] shadow-2xl flex flex-col overflow-hidden"
+        className="w-full max-w-[900px] max-h-[88dvh] border-2 border-[var(--border-strong)] bg-[var(--surface)] text-[var(--ink)] flex flex-col overflow-hidden"
         onClick={(e) => e.stopPropagation()}
       >
-        <div className="px-6 py-4 border-b border-[var(--border)] flex items-center justify-between">
-          <h2 className="text-xl font-bold tracking-tight">{t.studio.exportModal.title}</h2>
-          <button
-            type="button"
-            onClick={onClose}
-            aria-label="Close"
-            className="w-9 h-9 rounded-full border border-[var(--border)] flex items-center justify-center hover:border-[var(--ink)] cursor-pointer"
-          >
-            <X size={16} weight="bold" />
-          </button>
+        <div className="px-6 py-4 border-b border-[var(--border-strong)] flex items-center justify-between">
+          <h2 className="font-brutal text-lg uppercase tracking-tight">{t.studio.exportModal.title}</h2>
+          <Tooltip label={language === 'fr' ? 'Fermer' : 'Close'} shortcut="Esc" placement="left">
+            <button
+              type="button"
+              onClick={onClose}
+              aria-label={language === 'fr' ? 'Fermer' : 'Close'}
+              className="btn-tactile w-9 h-9 border border-[var(--border-strong)] flex items-center justify-center hover:bg-[var(--ink)] hover:text-[var(--surface)] cursor-pointer"
+            >
+              <X size={16} weight="bold" />
+            </button>
+          </Tooltip>
         </div>
 
         <div className="grid grid-cols-1 md:grid-cols-12 overflow-y-auto">
           {/* Live Preview */}
-          <div className="md:col-span-7 p-6 bg-[var(--bg)] border-b md:border-b-0 md:border-r border-[var(--border)] flex flex-col items-center justify-center">
+          <div className="md:col-span-7 p-6 bg-[var(--bg)] border-b md:border-b-0 md:border-r border-[var(--border-strong)] flex flex-col items-center justify-center">
             <div
-              className="w-full aspect-[4/3] rounded-xl border border-[var(--border)] overflow-hidden flex items-center justify-center p-4"
+              className="w-full aspect-[4/3] border border-[var(--border-strong)] overflow-hidden flex items-center justify-center p-4"
               style={{
                 backgroundImage:
                   options.background === 'transparent'
@@ -167,21 +172,20 @@ export function ExportModal({
                 />
               )}
             </div>
-            <p className="mt-3 font-mono-tech text-xs text-[var(--ink-muted)]">
-              {Math.round(previewDims.width * (options.format === 'svg' ? 1 : options.scale))} x{' '}
-              {Math.round(previewDims.height * (options.format === 'svg' ? 1 : options.scale))} px ·{' '}
+            <p className="mt-3 font-mono-tech text-[11px] uppercase tracking-wider text-[var(--ink-muted)]">
+              {Math.round(previewDims.width * (options.format === 'svg' ? 1 : options.scale))} ×{' '}
+              {Math.round(previewDims.height * (options.format === 'svg' ? 1 : options.scale))} PX ·{' '}
               {options.format.toUpperCase()}
             </p>
           </div>
 
           {/* Controls */}
           <div className="md:col-span-5 p-6 space-y-5">
-            {/* Target */}
             <div>
-              <label className="block text-xs font-semibold text-[var(--ink-muted)] mb-2">
+              <label className="block font-mono-tech text-[10px] uppercase tracking-[0.14em] text-[var(--ink-muted)] mb-2">
                 {t.studio.exportModal.target}
               </label>
-              <div className="grid grid-cols-2 gap-2">
+              <div className="grid grid-cols-2 gap-1.5">
                 {targets.map((tgt) => (
                   <button
                     key={tgt}
@@ -190,9 +194,9 @@ export function ExportModal({
                       arcadeSynth.playClick();
                       setOptions((o) => ({ ...o, target: tgt }));
                     }}
-                    className={`btn-tactile h-9 px-3 rounded-lg text-xs font-semibold border cursor-pointer ${
+                    className={`btn-tactile h-9 px-2.5 text-xs font-semibold border cursor-pointer ${
                       options.target === tgt
-                        ? 'border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--accent)]'
+                        ? 'border-[var(--accent)] bg-[var(--accent)] text-white'
                         : 'border-[var(--border)] bg-[var(--bg)] text-[var(--ink)] hover:border-[var(--border-strong)]'
                     }`}
                   >
@@ -202,12 +206,11 @@ export function ExportModal({
               </div>
             </div>
 
-            {/* Format */}
             <div>
-              <label className="block text-xs font-semibold text-[var(--ink-muted)] mb-2">
+              <label className="block font-mono-tech text-[10px] uppercase tracking-[0.14em] text-[var(--ink-muted)] mb-2">
                 {t.studio.exportModal.format}
               </label>
-              <div className="grid grid-cols-3 gap-2">
+              <div className="grid grid-cols-3 gap-1.5">
                 {formats.map((fmt) => (
                   <button
                     key={fmt}
@@ -220,9 +223,9 @@ export function ExportModal({
                         background: fmt === 'jpeg' && o.background === 'transparent' ? 'light' : o.background,
                       }));
                     }}
-                    className={`btn-tactile h-9 rounded-lg text-xs font-mono-tech font-semibold uppercase border cursor-pointer ${
+                    className={`btn-tactile h-9 text-xs font-mono-tech font-semibold uppercase border cursor-pointer ${
                       options.format === fmt
-                        ? 'border-[var(--ink)] bg-[var(--ink)] text-[var(--surface)]'
+                        ? 'border-[var(--border-strong)] bg-[var(--ink)] text-[var(--surface)]'
                         : 'border-[var(--border)] bg-[var(--bg)] text-[var(--ink)]'
                     }`}
                   >
@@ -232,17 +235,16 @@ export function ExportModal({
               </div>
             </div>
 
-            {/* SVG Text Mode when Full Logo + SVG */}
             {options.format === 'svg' && options.target === 'fullLogo' && (
               <div>
-                <label className="block text-xs font-semibold text-[var(--ink-muted)] mb-2">
+                <label className="block font-mono-tech text-[10px] uppercase tracking-[0.14em] text-[var(--ink-muted)] mb-2">
                   {t.studio.exportModal.svgTextMode}
                 </label>
-                <div className="grid grid-cols-2 gap-2">
+                <div className="grid grid-cols-2 gap-1.5">
                   <button
                     type="button"
                     onClick={() => setOptions((o) => ({ ...o, svgTextMode: 'editable' }))}
-                    className={`btn-tactile h-9 px-3 rounded-lg text-xs font-semibold border cursor-pointer ${
+                    className={`btn-tactile h-9 px-2.5 text-xs font-semibold border cursor-pointer ${
                       options.svgTextMode === 'editable'
                         ? 'border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--accent)]'
                         : 'border-[var(--border)] bg-[var(--bg)] text-[var(--ink)]'
@@ -253,7 +255,7 @@ export function ExportModal({
                   <button
                     type="button"
                     onClick={() => setOptions((o) => ({ ...o, svgTextMode: 'outlines' }))}
-                    className={`btn-tactile h-9 px-3 rounded-lg text-xs font-semibold border cursor-pointer ${
+                    className={`btn-tactile h-9 px-2.5 text-xs font-semibold border cursor-pointer ${
                       options.svgTextMode === 'outlines'
                         ? 'border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--accent)]'
                         : 'border-[var(--border)] bg-[var(--bg)] text-[var(--ink)]'
@@ -270,19 +272,18 @@ export function ExportModal({
               </div>
             )}
 
-            {/* Resolution for PNG/JPEG */}
             {options.format !== 'svg' && (
               <div>
-                <label className="block text-xs font-semibold text-[var(--ink-muted)] mb-2">
+                <label className="block font-mono-tech text-[10px] uppercase tracking-[0.14em] text-[var(--ink-muted)] mb-2">
                   {t.studio.exportModal.resolution}
                 </label>
-                <div className="grid grid-cols-3 gap-2">
+                <div className="grid grid-cols-3 gap-1.5">
                   {([1, 2, 4] as const).map((sc) => (
                     <button
                       key={sc}
                       type="button"
                       onClick={() => setOptions((o) => ({ ...o, scale: sc }))}
-                      className={`btn-tactile h-9 rounded-lg text-xs font-mono-tech font-semibold border cursor-pointer ${
+                      className={`btn-tactile h-9 text-xs font-mono-tech font-semibold border cursor-pointer ${
                         options.scale === sc
                           ? 'border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--accent)]'
                           : 'border-[var(--border)] bg-[var(--bg)] text-[var(--ink)]'
@@ -295,12 +296,11 @@ export function ExportModal({
               </div>
             )}
 
-            {/* Background */}
             <div>
-              <label className="block text-xs font-semibold text-[var(--ink-muted)] mb-2">
+              <label className="block font-mono-tech text-[10px] uppercase tracking-[0.14em] text-[var(--ink-muted)] mb-2">
                 {t.studio.exportModal.background}
               </label>
-              <div className="grid grid-cols-2 gap-2">
+              <div className="grid grid-cols-2 gap-1.5">
                 {(
                   [
                     { id: 'transparent', label: t.studio.exportModal.bgTransparent, disabled: options.format === 'jpeg' },
@@ -314,7 +314,7 @@ export function ExportModal({
                     type="button"
                     disabled={bg.disabled}
                     onClick={() => setOptions((o) => ({ ...o, background: bg.id }))}
-                    className={`btn-tactile h-9 px-3 rounded-lg text-xs font-semibold border cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed ${
+                    className={`btn-tactile h-9 px-2.5 text-xs font-semibold border cursor-pointer disabled:opacity-35 disabled:cursor-not-allowed ${
                       options.background === bg.id
                         ? 'border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--accent)]'
                         : 'border-[var(--border)] bg-[var(--bg)] text-[var(--ink)]'
@@ -330,27 +330,26 @@ export function ExportModal({
                     type="color"
                     value={options.customBackground}
                     onChange={(e) => setOptions((o) => ({ ...o, customBackground: e.target.value }))}
-                    className="w-9 h-8 rounded cursor-pointer border border-[var(--border)]"
+                    className="w-9 h-8 cursor-pointer border border-[var(--border-strong)]"
                   />
                   <input
                     type="text"
                     value={options.customBackground}
                     onChange={(e) => setOptions((o) => ({ ...o, customBackground: e.target.value }))}
-                    className="flex-1 h-8 px-2.5 rounded-lg border border-[var(--border)] bg-[var(--bg)] font-mono-tech text-xs"
+                    className="flex-1 h-8 px-2.5 border border-[var(--border-strong)] bg-[var(--bg)] font-mono-tech text-xs"
                   />
                 </div>
               )}
             </div>
 
-            {/* Action buttons */}
             <div className="pt-2 flex flex-col gap-2">
               <button
                 type="button"
                 disabled={busy}
                 onClick={handleDownload}
-                className="btn-tactile w-full h-11 rounded-full bg-[var(--accent)] text-white text-sm font-semibold inline-flex items-center justify-center gap-2 cursor-pointer hover:bg-[var(--accent-hover)] disabled:opacity-60"
+                className="btn-tactile w-full h-11 bg-[var(--accent)] text-white text-xs font-mono-tech font-semibold uppercase tracking-wider inline-flex items-center justify-center gap-2 cursor-pointer hover:bg-[var(--accent-hover)] disabled:opacity-60"
               >
-                <DownloadSimple size={17} weight="bold" />
+                <DownloadSimple size={16} weight="bold" />
                 <span>{busy ? t.studio.exportModal.vectorizing : t.studio.exportModal.download}</span>
               </button>
 
@@ -359,9 +358,13 @@ export function ExportModal({
                   type="button"
                   disabled={busy}
                   onClick={handleCopySvg}
-                  className="btn-tactile w-full h-10 rounded-full border border-[var(--border-strong)] bg-[var(--bg)] text-xs font-semibold text-[var(--ink)] inline-flex items-center justify-center gap-1.5 cursor-pointer hover:border-[var(--ink)]"
+                  className="btn-tactile w-full h-10 border border-[var(--border-strong)] bg-[var(--bg)] text-xs font-mono-tech font-semibold uppercase tracking-wider text-[var(--ink)] inline-flex items-center justify-center gap-1.5 cursor-pointer hover:bg-[var(--ink)] hover:text-[var(--surface)]"
                 >
-                  {copied ? <Check size={15} weight="bold" className="text-[var(--accent)]" /> : <Copy size={15} weight="bold" />}
+                  {copied ? (
+                    <Check size={15} weight="bold" className="text-[var(--accent)]" />
+                  ) : (
+                    <Copy size={15} weight="bold" />
+                  )}
                   <span>{copied ? t.studio.exportModal.copied : t.studio.exportModal.copySvg}</span>
                 </button>
               )}

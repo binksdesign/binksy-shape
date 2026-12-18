@@ -1,6 +1,12 @@
 import type { ExportOptions, LockupRatioPreset, ProjectDocument } from '@/types/project';
 import { ARTBOARD_SIZE, roundN } from './geometry';
 import { loadOpentypeFont, textToSvgOutlinePath } from './googleFonts';
+import {
+  buildPerspectiveHomography,
+  isPerspectiveActive,
+  warpSvgPathWithHomography,
+  type BBox2D,
+} from './perspective';
 import { buildUnifiedShapePath, curveToSvgPath, type PlanarGraph } from './planarBuilder';
 
 export interface RatioDimensions {
@@ -32,14 +38,8 @@ export interface ComputedLockupLayout {
   align: 'start' | 'center' | 'end';
 }
 
-export function computeSymbolBBox(project: ProjectDocument, graph: PlanarGraph): {
-  minX: number;
-  minY: number;
-  maxX: number;
-  maxY: number;
-  width: number;
-  height: number;
-} {
+/** Raw unwarped bounding box of active sculpted shapes on the flat grid */
+export function computeFlatSymbolBBox(project: ProjectDocument, graph: PlanarGraph): BBox2D {
   let minX = Infinity;
   let minY = Infinity;
   let maxX = -Infinity;
@@ -57,7 +57,7 @@ export function computeSymbolBBox(project: ProjectDocument, graph: PlanarGraph):
   }
 
   if (!Number.isFinite(minX)) {
-    return { minX: 140, minY: 140, maxX: 860, maxY: 860, width: 720, height: 720 };
+    return { minX: 160, minY: 160, maxX: 840, maxY: 840, width: 680, height: 680 };
   }
   return {
     minX,
@@ -67,6 +67,85 @@ export function computeSymbolBBox(project: ProjectDocument, graph: PlanarGraph):
     width: Math.max(10, maxX - minX),
     height: Math.max(10, maxY - minY),
   };
+}
+
+export interface RenderedSymbolPath {
+  id: string;
+  d: string;
+  fill: string;
+  opacity: number;
+}
+
+/**
+ * Build unified vector SVG paths for the active symbol, optionally applying
+ * true 2D projective perspective homography so exports, lockup, and micro-previews stay crisp vectors.
+ */
+export function buildSymbolGeometry(
+  project: ProjectDocument,
+  graph: PlanarGraph,
+  applyPerspective = true,
+): { paths: RenderedSymbolPath[]; bbox: BBox2D; flatBBox: BBox2D } {
+  const flatBBox = computeFlatSymbolBBox(project, graph);
+  const rawPaths: RenderedSymbolPath[] = [];
+
+  for (const s of project.shapes) {
+    const r = s.cornerRadius > 0 ? s.cornerRadius : project.globalCornerRadius;
+    const d = buildUnifiedShapePath(graph, s.faceKeys, r);
+    if (!d) continue;
+    rawPaths.push({ id: s.id, d, fill: s.fill, opacity: s.opacity });
+  }
+
+  if (!applyPerspective || rawPaths.length === 0 || !isPerspectiveActive(project.perspective)) {
+    return { paths: rawPaths, bbox: flatBBox, flatBBox };
+  }
+
+  const H = buildPerspectiveHomography(flatBBox, project.perspective);
+  if (!H) {
+    return { paths: rawPaths, bbox: flatBBox, flatBBox };
+  }
+
+  let minX = Infinity;
+  let minY = Infinity;
+  let maxX = -Infinity;
+  let maxY = -Infinity;
+  const warpedPaths: RenderedSymbolPath[] = [];
+
+  for (const p of rawPaths) {
+    const warped = warpSvgPathWithHomography(p.d, H);
+    if (!warped.d) continue;
+    warpedPaths.push({ ...p, d: warped.d });
+    if (warped.bbox.width > 0) {
+      if (warped.bbox.minX < minX) minX = warped.bbox.minX;
+      if (warped.bbox.minY < minY) minY = warped.bbox.minY;
+      if (warped.bbox.maxX > maxX) maxX = warped.bbox.maxX;
+      if (warped.bbox.maxY > maxY) maxY = warped.bbox.maxY;
+    }
+  }
+
+  const warpedBBox: BBox2D = Number.isFinite(minX)
+    ? {
+        minX,
+        minY,
+        maxX,
+        maxY,
+        width: Math.max(10, maxX - minX),
+        height: Math.max(10, maxY - minY),
+      }
+    : flatBBox;
+
+  return { paths: warpedPaths, bbox: warpedBBox, flatBBox };
+}
+
+export function computeSymbolBBox(project: ProjectDocument, graph: PlanarGraph): BBox2D {
+  return buildSymbolGeometry(project, graph, true).bbox;
+}
+
+export function buildSymbolPaths(
+  project: ProjectDocument,
+  graph: PlanarGraph,
+  applyPerspective = true,
+): RenderedSymbolPath[] {
+  return buildSymbolGeometry(project, graph, applyPerspective).paths;
 }
 
 export function computeLockupLayout(project: ProjectDocument): ComputedLockupLayout {
@@ -122,7 +201,6 @@ export function computeLockupLayout(project: ProjectDocument): ComputedLockupLay
     svgTextAnchor = 'middle';
     align = 'center';
   } else {
-    // top (text above symbol)
     const totalH = symbolSize + gap + textBlockH;
     const startY = (frameH - totalH) / 2;
     textAnchorX = frameW / 2;
@@ -163,34 +241,18 @@ function escapeXml(str: string): string {
 
 function resolveBgColor(options: ExportOptions, fallbackBg?: string): string | null {
   if (options.format === 'jpeg' && options.background === 'transparent') {
-    return '#F4F4F2';
+    return '#F1F1ED';
   }
   switch (options.background) {
     case 'transparent':
       return null;
     case 'light':
-      return '#F4F4F2';
+      return '#F1F1ED';
     case 'dark':
-      return '#131315';
+      return '#111111';
     case 'custom':
-      return options.customBackground || fallbackBg || '#F4F4F2';
+      return options.customBackground || fallbackBg || '#F1F1ED';
   }
-}
-
-export function buildSymbolPaths(project: ProjectDocument, graph: PlanarGraph): Array<{
-  id: string;
-  d: string;
-  fill: string;
-  opacity: number;
-}> {
-  const out: Array<{ id: string; d: string; fill: string; opacity: number }> = [];
-  for (const s of project.shapes) {
-    const r = s.cornerRadius > 0 ? s.cornerRadius : project.globalCornerRadius;
-    const d = buildUnifiedShapePath(graph, s.faceKeys, r);
-    if (!d) continue;
-    out.push({ id: s.id, d, fill: s.fill, opacity: s.opacity });
-  }
-  return out;
 }
 
 /** Generate a clean, Illustrator-ready SVG string for any export target */
@@ -200,13 +262,13 @@ export async function generateExportSvg(
   options: ExportOptions,
 ): Promise<{ svg: string; width: number; height: number; outlinedFallback?: boolean }> {
   const bgColor = resolveBgColor(options, project.lockup.backgroundColor);
-  const symbolPaths = buildSymbolPaths(project, graph);
+  const { paths: symbolPaths, bbox } = buildSymbolGeometry(project, graph, true);
 
   // 1. GRID ONLY
   if (options.target === 'grid') {
     const w = ARTBOARD_SIZE;
     const h = ARTBOARD_SIZE;
-    const stroke = options.gridStrokeColor || (bgColor === '#131315' ? '#52525B' : '#A1A1AA');
+    const stroke = options.gridStrokeColor || (bgColor === '#111111' ? '#52525B' : '#96969C');
     const gridLines = graph.curves
       .map((c) => `    <path d="${curveToSvgPath(c)}" fill="none" stroke="${stroke}" stroke-width="1.5" />`)
       .join('\n');
@@ -219,9 +281,8 @@ ${gridLines}
     return { svg, width: w, height: h };
   }
 
-  // 2. SYMBOL ONLY (cropped cleanly with balanced padding or full 1000x1000 if empty)
+  // 2. SYMBOL ONLY (cropped cleanly with balanced padding)
   if (options.target === 'symbol') {
-    const bbox = computeSymbolBBox(project, graph);
     const pad = Math.round(Math.max(bbox.width, bbox.height) * 0.14);
     const vx = roundN(bbox.minX - pad);
     const vy = roundN(bbox.minY - pad);
@@ -248,10 +309,10 @@ ${pathsXml}
   if (options.target === 'portfolio') {
     const w = 1400;
     const h = 1000;
-    const sheetBg = bgColor ?? '#F4F4F2';
-    const isDark = sheetBg.toLowerCase() === '#131315' || sheetBg.toLowerCase() === '#0d0d0f';
-    const ink = isDark ? '#F4F4F2' : '#161618';
-    const gridStroke = isDark ? 'rgba(255,255,255,0.22)' : 'rgba(22,22,24,0.22)';
+    const sheetBg = bgColor ?? '#F1F1ED';
+    const isDark = sheetBg.toLowerCase() === '#111111' || sheetBg.toLowerCase() === '#0c0c0d';
+    const ink = isDark ? '#F4F4F0' : '#111111';
+    const gridStroke = isDark ? 'rgba(255,255,255,0.22)' : 'rgba(17,17,17,0.22)';
     const accent = '#EA581D';
     const offsetX = 200;
 
@@ -274,7 +335,7 @@ ${pathsXml}
       )
       .join('\n');
 
-    const bbox = computeSymbolBBox(project, graph);
+    const perspTag = isPerspectiveActive(project.perspective) ? ' / PERSPECTIVE' : '';
     const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${w} ${h}" width="${w}" height="${h}">
   <rect width="${w}" height="${h}" fill="${sheetBg}" />
   <g id="portfolio-frame" stroke="${gridStroke}" stroke-width="1" fill="none">
@@ -284,7 +345,7 @@ ${pathsXml}
   </g>
   <g id="portfolio-header" font-family="JetBrains Mono, monospace" font-size="14" fill="${ink}">
     <text x="72" y="82" font-weight="600">${escapeXml(project.name.toUpperCase())}</text>
-    <text x="${w - 72}" y="82" text-anchor="end" fill="${accent}">CONSTRUCTION GRID / BINKSY SHAPE</text>
+    <text x="${w - 72}" y="82" text-anchor="end" fill="${accent}">CONSTRUCTION GRID / BINKSY SHAPE${perspTag}</text>
   </g>
   <g id="construction-stage" transform="translate(${offsetX} 40) scale(0.92)">
     <g id="grid-lines">
@@ -311,7 +372,6 @@ ${anchorDots}
   // 4. FULL LOCKUP (SYMBOL + BRAND NAME + BASELINE)
   const layout = computeLockupLayout(project);
   const { lockup } = project;
-  const bbox = computeSymbolBBox(project, graph);
   const symScale = layout.symbolSize / Math.max(bbox.width, bbox.height, 1);
   const symCenterOffsetX = (layout.symbolSize - bbox.width * symScale) / 2;
   const symCenterOffsetY = (layout.symbolSize - bbox.height * symScale) / 2;
@@ -419,7 +479,7 @@ export async function rasterizeSvg(
   format: 'png' | 'jpeg',
   scale: 1 | 2 | 4,
   jpegQuality = 0.94,
-  fallbackBg = '#F4F4F2',
+  fallbackBg = '#F1F1ED',
 ): Promise<Blob> {
   const maxEdge = 4096;
   let outW = Math.round(width * scale);
@@ -479,7 +539,7 @@ export function triggerFileDownload(blob: Blob, filename: string): void {
 
 /** Generate compact inline SVG thumbnail for project cards & variant snapshots */
 export function buildMiniatureSvg(project: ProjectDocument, graph: PlanarGraph): string {
-  const paths = buildSymbolPaths(project, graph);
+  const paths = buildSymbolPaths(project, graph, true);
   const gridLines = graph.curves
     .slice(0, 48)
     .map((c) => `<path d="${curveToSvgPath(c)}" fill="none" stroke="currentColor" stroke-opacity="0.22" stroke-width="4" />`)
