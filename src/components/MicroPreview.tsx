@@ -19,38 +19,38 @@ export function MicroPreview({ project, graph, title }: MicroPreviewProps) {
     };
   }, [project, graph]);
 
-  const sizes = [16, 32, 64] as const;
+  const sizes = [16, 28, 44] as const;
 
   return (
-    <div className="border border-[var(--border)] bg-[var(--bg)] p-3">
-      <p className="font-mono-tech text-[10px] uppercase tracking-[0.14em] text-[var(--ink-muted)] mb-2.5">
-        {title}
-      </p>
+    <div className="space-y-2">
+      <p className="text-[12px] font-medium text-[var(--ink-muted)]">{title}</p>
       <div className="grid grid-cols-2 gap-2">
-        <div className="bg-[#FFFFFF] border border-[#D4D4CE] p-2.5 flex items-end justify-around gap-1">
+        <div className="rounded-[16px] bg-[#FFFFFF] p-3 flex items-end justify-around gap-1 shadow-[inset_0_0_0_1px_rgba(20,21,24,0.05)]">
           {sizes.map((sz) => (
-            <div key={sz} className="flex flex-col items-center gap-1">
+            <div key={sz} className="flex flex-col items-center gap-1.5">
               <svg viewBox={viewBox} width={sz} height={sz}>
                 {paths.map((p) => (
                   <path key={p.id} d={p.d} fill={p.fill} fillOpacity={p.opacity} fillRule="evenodd" />
                 ))}
               </svg>
-              <span className="font-mono-tech text-[9px] text-[#5A5A5F]">{sz}</span>
+              <span className="num-tabular text-[10px] text-[#84868E]">{sz}</span>
             </div>
           ))}
         </div>
 
-        <div className="bg-[#111111] border border-[#2A2A30] p-2.5 flex items-end justify-around gap-1">
+        <div className="rounded-[16px] bg-[#141518] p-3 flex items-end justify-around gap-1">
           {sizes.map((sz) => (
-            <div key={sz} className="flex flex-col items-center gap-1">
+            <div key={sz} className="flex flex-col items-center gap-1.5">
               <svg viewBox={viewBox} width={sz} height={sz}>
                 {paths.map((p) => (
                   <path
                     key={p.id}
                     d={p.d}
                     fill={
-                      p.fill.toLowerCase() === '#161618' || p.fill.toLowerCase() === '#111111'
-                        ? '#F4F4F0'
+                      p.fill.toLowerCase() === '#161618' ||
+                      p.fill.toLowerCase() === '#111111' ||
+                      p.fill.toLowerCase() === '#141518'
+                        ? '#F4F4F6'
                         : p.fill
                     }
                     fillOpacity={p.opacity}
@@ -58,7 +58,7 @@ export function MicroPreview({ project, graph, title }: MicroPreviewProps) {
                   />
                 ))}
               </svg>
-              <span className="font-mono-tech text-[9px] text-[#9898A1]">{sz}</span>
+              <span className="num-tabular text-[10px] text-[#8B8E97]">{sz}</span>
             </div>
           ))}
         </div>

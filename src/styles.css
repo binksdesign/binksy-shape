@@ -3,38 +3,42 @@
 @custom-variant dark (&:where(.dark, .dark *));
 
 :root {
-  --bg: #f1f1ed;
+  --bg: #f4f4f2;
   --surface: #ffffff;
-  --surface-subtle: #e7e7e2;
-  --border: #d4d4ce;
-  --border-strong: #141414;
-  --ink: #111111;
-  --ink-muted: #5a5a5f;
+  --surface-subtle: #f1f1ef;
+  --surface-hover: #e9e9e6;
+  --hairline: rgba(20, 21, 24, 0.06);
+  --ink: #141518;
+  --ink-muted: #7f828a;
+  --ink-subtle: #a4a7af;
   --accent: #ea581d;
-  --accent-hover: #d14812;
-  --accent-soft: rgba(234, 88, 29, 0.11);
-  --canvas-bg: #ebebe6;
-  --grid-stroke: rgba(17, 17, 17, 0.25);
-  --shadow-tint: rgba(17, 17, 17, 0.1);
-  --font-display: "Archivo Variable", "Archivo Black", system-ui, sans-serif;
-  --font-ui: "Inter", system-ui, -apple-system, sans-serif;
-  --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, monospace;
+  --accent-hover: #d44b15;
+  --accent-soft: rgba(234, 88, 29, 0.1);
+  --canvas-bg: #f4f4f2;
+  --grid-stroke: rgba(20, 21, 24, 0.18);
+  --shadow-soft: 0 10px 34px rgba(15, 17, 23, 0.045), 0 1px 2px rgba(15, 17, 23, 0.025);
+  --shadow-float: 0 14px 38px rgba(15, 17, 23, 0.08), 0 2px 6px rgba(15, 17, 23, 0.035);
+  --shadow-modal: 0 28px 80px rgba(15, 17, 23, 0.16), 0 2px 8px rgba(15, 17, 23, 0.04);
+  --font-ui: "Inter", -apple-system, BlinkMacSystemFont, "SF Pro Text", system-ui, sans-serif;
 }
 
 .dark {
-  --bg: #0c0c0d;
-  --surface: #141416;
-  --surface-subtle: #1d1d21;
-  --border: #2a2a30;
-  --border-strong: #f0f0ec;
-  --ink: #f4f4f0;
-  --ink-muted: #9898a1;
+  --bg: #0d0e11;
+  --surface: #17181c;
+  --surface-subtle: #202228;
+  --surface-hover: #282b33;
+  --hairline: rgba(255, 255, 255, 0.07);
+  --ink: #f3f4f6;
+  --ink-muted: #8b8e97;
+  --ink-subtle: #646770;
   --accent: #ea581d;
   --accent-hover: #f5682f;
   --accent-soft: rgba(234, 88, 29, 0.18);
-  --canvas-bg: #101012;
-  --grid-stroke: rgba(244, 244, 240, 0.24);
-  --shadow-tint: rgba(0, 0, 0, 0.45);
+  --canvas-bg: #0d0e11;
+  --grid-stroke: rgba(243, 244, 246, 0.2);
+  --shadow-soft: 0 12px 36px rgba(0, 0, 0, 0.34), 0 1px 2px rgba(0, 0, 0, 0.24);
+  --shadow-float: 0 18px 44px rgba(0, 0, 0, 0.46), 0 2px 8px rgba(0, 0, 0, 0.3);
+  --shadow-modal: 0 32px 92px rgba(0, 0, 0, 0.66);
 }
 
 * {
@@ -47,6 +51,7 @@ html {
   color: var(--ink);
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
+  font-feature-settings: "cv02", "cv03", "cv04", "cv11";
 }
 
 body {
@@ -56,40 +61,44 @@ body {
   color: var(--ink);
 }
 
-/* Editorial Brutalist Extended Black Display Typography */
-.font-brutal {
-  font-family: var(--font-display);
-  font-weight: 900;
-  font-stretch: 125%;
-  font-variation-settings: "wdth" 125, "wght" 900;
-  letter-spacing: -0.03em;
+.num-tabular {
+  font-variant-numeric: tabular-nums;
 }
 
-.font-brutal-semi {
-  font-family: var(--font-display);
-  font-weight: 800;
-  font-stretch: 118%;
-  font-variation-settings: "wdth" 118, "wght" 800;
-  letter-spacing: -0.02em;
+/* Soft tactile press */
+.btn-soft {
+  transition:
+    transform 120ms cubic-bezier(0.22, 1, 0.36, 1),
+    background-color 150ms ease,
+    color 150ms ease,
+    opacity 150ms ease,
+    box-shadow 150ms ease;
 }
 
-.font-mono-tech {
-  font-family: var(--font-mono);
+.btn-soft:active:not(:disabled) {
+  transform: scale(0.97);
 }
 
-/* Tactile arcade-brutalist press */
-.btn-tactile {
-  transition: transform 90ms cubic-bezier(0.16, 1, 0.3, 1), background-color 120ms ease, border-color 120ms ease, color 120ms ease;
+/* Surface elevation helpers (zero heavy borders) */
+.surface-card {
+  background-color: var(--surface);
+  box-shadow: var(--shadow-soft);
 }
 
-.btn-tactile:active:not(:disabled) {
-  transform: translateY(1px);
+.surface-float {
+  background-color: var(--surface);
+  box-shadow: var(--shadow-float);
 }
 
-/* Minimal brutalist scrollbars */
+.surface-modal {
+  background-color: var(--surface);
+  box-shadow: var(--shadow-modal);
+}
+
+/* Invisible-track whisper scrollbars */
 ::-webkit-scrollbar {
-  width: 6px;
-  height: 6px;
+  width: 5px;
+  height: 5px;
 }
 
 ::-webkit-scrollbar-track {
@@ -97,50 +106,73 @@ body {
 }
 
 ::-webkit-scrollbar-thumb {
-  background: var(--border);
+  background: rgba(127, 130, 138, 0.24);
+  border-radius: 999px;
 }
 
 ::-webkit-scrollbar-thumb:hover {
-  background: var(--ink-muted);
+  background: rgba(127, 130, 138, 0.45);
 }
 
-/* Architectural range sliders */
-input[type="range"].binksy-range {
+/* Serene tactile pill range slider */
+input[type="range"].calm-range {
   -webkit-appearance: none;
   appearance: none;
   width: 100%;
-  height: 2px;
-  border-radius: 0;
-  background: var(--border);
+  height: 5px;
+  border-radius: 999px;
+  background: var(--surface-hover);
   outline: none;
+  transition: opacity 150ms ease;
 }
 
-input[type="range"].binksy-range::-webkit-slider-thumb {
+input[type="range"].calm-range::-webkit-slider-thumb {
   -webkit-appearance: none;
   appearance: none;
-  width: 12px;
-  height: 12px;
-  border-radius: 0;
-  background: var(--accent);
-  border: 1.5px solid var(--ink);
-  cursor: pointer;
-  transition: transform 100ms ease, background-color 100ms ease;
-}
-
-input[type="range"].binksy-range:not(:disabled)::-webkit-slider-thumb:hover {
-  transform: scale(1.18);
+  width: 15px;
+  height: 15px;
+  border-radius: 999px;
   background: var(--ink);
+  border: 2.5px solid var(--surface);
+  box-shadow: 0 2px 6px rgba(15, 17, 23, 0.22);
+  cursor: pointer;
+  transition: transform 120ms cubic-bezier(0.22, 1, 0.36, 1), background-color 140ms ease;
 }
 
-input[type="range"].binksy-range:disabled {
-  cursor: not-allowed;
-  opacity: 0.45;
+input[type="range"].calm-range:not(:disabled)::-webkit-slider-thumb:hover {
+  transform: scale(1.14);
+  background: var(--accent);
 }
 
-input[type="range"].binksy-range:disabled::-webkit-slider-thumb {
-  background: var(--border);
-  border-color: var(--ink-muted);
+input[type="range"].calm-range:disabled {
   cursor: not-allowed;
+  opacity: 0.38;
+}
+
+input[type="range"].calm-range:disabled::-webkit-slider-thumb {
+  background: var(--ink-subtle);
+  cursor: not-allowed;
+  box-shadow: none;
+}
+
+/* Clean color picker swatch */
+input[type="color"].calm-color {
+  -webkit-appearance: none;
+  appearance: none;
+  border: none;
+  padding: 0;
+  background: transparent;
+  overflow: hidden;
+  border-radius: 999px;
+}
+
+input[type="color"].calm-color::-webkit-color-swatch-wrapper {
+  padding: 0;
+}
+
+input[type="color"].calm-color::-webkit-color-swatch {
+  border: none;
+  border-radius: 999px;
 }
 
 @media (prefers-reduced-motion: reduce) {

@@ -12,8 +12,8 @@ interface TooltipProps {
 }
 
 /**
- * Portal-rendered editorial brutalist tooltip immune to overflow clipping.
- * Ensures every icon-only button clearly displays its name on hover or focus.
+ * Soft floating pill tooltip rendered via portal so it is never clipped.
+ * Ensures every icon-only button shows a clear, serene label on hover/focus.
  */
 export function Tooltip({
   label,
@@ -30,7 +30,7 @@ export function Tooltip({
     const el = triggerRef.current;
     if (!el) return;
     const rect = el.getBoundingClientRect();
-    const gap = 8;
+    const gap = 10;
     let x = rect.left + rect.width / 2;
     let y = rect.bottom + gap;
 
@@ -45,7 +45,6 @@ export function Tooltip({
       y = rect.top + rect.height / 2;
     }
 
-    // Clamp cleanly inside viewport horizontally
     x = Math.max(12, Math.min(window.innerWidth - 12, x));
     y = Math.max(12, Math.min(window.innerHeight - 12, y));
     setCoords({ x, y });
@@ -98,11 +97,11 @@ export function Tooltip({
           <span
             role="tooltip"
             style={{ left: `${coords.x}px`, top: `${coords.y}px` }}
-            className={`pointer-events-none fixed z-[100] ${transformClass} px-2.5 py-1.5 bg-[#111111] text-[#F4F4F0] dark:bg-[#F4F4F0] dark:text-[#111111] border border-[#2C2C32] dark:border-[#C8C8C2] text-[11px] font-medium tracking-tight whitespace-nowrap shadow-[3px_3px_0_rgba(234,88,29,0.85)] flex items-center gap-2`}
+            className={`pointer-events-none fixed z-[100] ${transformClass} px-3 py-1.5 rounded-full bg-[#141518] text-[#F5F5F4] dark:bg-[#F3F4F6] dark:text-[#141518] text-[12px] font-medium tracking-[-0.01em] whitespace-nowrap shadow-[0_8px_24px_rgba(0,0,0,0.16)] flex items-center gap-2`}
           >
             <span>{label}</span>
             {shortcut && (
-              <kbd className="font-mono-tech text-[10px] font-semibold px-1 py-0.5 bg-[#EA581D] text-white leading-none">
+              <kbd className="num-tabular text-[10px] font-medium px-1.5 py-0.5 rounded-full bg-white/15 dark:bg-black/10 leading-none">
                 {shortcut}
               </kbd>
             )}

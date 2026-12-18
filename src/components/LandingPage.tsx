@@ -1,6 +1,5 @@
 import {
-  ArrowUpRight,
-  FolderOpen,
+  ArrowRight,
   Moon,
   Plus,
   SpeakerHigh,
@@ -41,180 +40,121 @@ export function LandingPage({
   const t = TRANSLATIONS[language];
 
   return (
-    <main className="h-[100dvh] w-full overflow-hidden grid grid-cols-1 lg:grid-cols-12 bg-[var(--surface)] text-[var(--ink)] select-none">
-      {/* LEFT MONUMENTAL EDITORIAL BRUTALIST PANEL (Inspired by mockup.vision radical split) */}
-      <section className="relative lg:col-span-6 xl:col-span-6 bg-[#111111] text-[#F4F4F0] flex flex-col justify-between p-6 sm:p-10 lg:p-14 border-b lg:border-b-0 lg:border-r border-[var(--border-strong)] overflow-hidden">
-        {/* Ultra-clean architectural hairline crosshairs (subtle, zero clutter) */}
-        <div
-          aria-hidden="true"
-          className="pointer-events-none absolute inset-0 opacity-[0.07]"
-          style={{
-            backgroundImage:
-              'linear-gradient(to right, #ffffff 1px, transparent 1px), linear-gradient(to bottom, #ffffff 1px, transparent 1px)',
-            backgroundSize: '88px 88px',
-          }}
-        />
-
-        {/* Top index bar */}
-        <header className="relative z-10 flex items-center justify-between gap-4">
-          <div className="flex items-center gap-3">
-            <BrandMark className="w-7 h-7 text-[#F4F4F0]" />
-            <span className="font-mono-tech text-[11px] uppercase tracking-[0.18em] text-[#9A9AA2]">
-              BINKS DESIGN / STUDIO
-            </span>
-          </div>
-          <span className="font-mono-tech text-[11px] uppercase tracking-[0.16em] text-[#9A9AA2]">
-            50 GRIDS
+    <main className="h-[100dvh] w-full overflow-hidden bg-[var(--bg)] text-[var(--ink)] flex flex-col justify-between px-6 sm:px-10 py-6 select-none">
+      {/* Ultra-quiet top bar */}
+      <header className="w-full max-w-[1180px] mx-auto flex items-center justify-between">
+        <div className="flex items-center gap-2.5">
+          <BrandMark className="w-6 h-6 text-[var(--ink)]" />
+          <span className="text-[14px] font-medium tracking-[-0.015em] text-[var(--ink)]">
+            Binksy Shape
           </span>
-        </header>
-
-        {/* Monumental Archivo Black Extended Headline */}
-        <div className="relative z-10 my-auto py-4 sm:py-8">
-          <h1 className="font-brutal text-[clamp(2.9rem,7.2vw,6.8rem)] leading-[0.88] uppercase tracking-[-0.04em] text-[#F4F4F0]">
-            BINKSY
-            <br />
-            SHAPE<span className="text-[#EA581D]">.</span>
-          </h1>
-          <p className="mt-5 sm:mt-7 max-w-md text-sm sm:text-base font-normal text-[#B0B0B8] leading-relaxed">
-            {t.landing.tagline}
-          </p>
         </div>
 
-        {/* Bottom-left minimal utility dock (all icon-only buttons have crisp tooltips) */}
-        <footer className="relative z-10 flex items-center justify-between gap-4 pt-2">
-          <div className="flex items-center gap-2">
-            <Tooltip
-              label={soundEnabled ? t.studio.soundOn : t.studio.soundOff}
-              placement="top"
+        <div className="flex items-center gap-1">
+          <Tooltip label={soundEnabled ? t.studio.soundOn : t.studio.soundOff} placement="bottom">
+            <button
+              type="button"
+              onClick={onSoundToggle}
+              aria-label={soundEnabled ? t.studio.soundOn : t.studio.soundOff}
+              className={`btn-soft w-9 h-9 rounded-full flex items-center justify-center cursor-pointer ${
+                soundEnabled
+                  ? 'text-[var(--ink)] hover:bg-[var(--surface)]'
+                  : 'text-[var(--ink-muted)] hover:text-[var(--ink)] hover:bg-[var(--surface)]'
+              }`}
             >
-              <button
-                type="button"
-                onClick={onSoundToggle}
-                aria-label={soundEnabled ? t.studio.soundOn : t.studio.soundOff}
-                className={`btn-tactile w-9 h-9 border flex items-center justify-center cursor-pointer ${
-                  soundEnabled
-                    ? 'border-[#EA581D] bg-[#EA581D]/15 text-[#EA581D]'
-                    : 'border-[#2E2E34] bg-[#18181B] text-[#8E8E96] hover:text-[#F4F4F0] hover:border-[#52525B]'
-                }`}
-              >
-                {soundEnabled ? (
-                  <SpeakerHigh size={16} weight="bold" />
-                ) : (
-                  <SpeakerSlash size={16} weight="bold" />
-                )}
-              </button>
-            </Tooltip>
+              {soundEnabled ? <SpeakerHigh size={17} weight="regular" /> : <SpeakerSlash size={17} weight="regular" />}
+            </button>
+          </Tooltip>
 
-            <Tooltip
-              label={theme === 'dark' ? t.studio.themeLight : t.studio.themeDark}
-              placement="top"
+          <Tooltip label={theme === 'dark' ? t.studio.themeLight : t.studio.themeDark} placement="bottom">
+            <button
+              type="button"
+              onClick={() => {
+                arcadeSynth.playClick();
+                onThemeToggle();
+              }}
+              aria-label={theme === 'dark' ? t.studio.themeLight : t.studio.themeDark}
+              className="btn-soft w-9 h-9 rounded-full flex items-center justify-center text-[var(--ink-muted)] hover:text-[var(--ink)] hover:bg-[var(--surface)] cursor-pointer"
             >
-              <button
-                type="button"
-                onClick={() => {
-                  arcadeSynth.playClick();
-                  onThemeToggle();
-                }}
-                aria-label={theme === 'dark' ? t.studio.themeLight : t.studio.themeDark}
-                className="btn-tactile w-9 h-9 border border-[#2E2E34] bg-[#18181B] text-[#D4D4D8] hover:text-[#F4F4F0] hover:border-[#F4F4F0] flex items-center justify-center cursor-pointer"
-              >
-                {theme === 'dark' ? <Sun size={16} weight="bold" /> : <Moon size={16} weight="bold" />}
-              </button>
-            </Tooltip>
+              {theme === 'dark' ? <Sun size={17} weight="regular" /> : <Moon size={17} weight="regular" />}
+            </button>
+          </Tooltip>
 
-            <Tooltip label={t.studio.langSwitch} placement="top">
-              <button
-                type="button"
-                onClick={() => {
-                  arcadeSynth.playClick();
-                  onLanguageChange(language === 'fr' ? 'en' : 'fr');
-                }}
-                aria-label={t.studio.langSwitch}
-                className="btn-tactile h-9 px-3 border border-[#2E2E34] bg-[#18181B] font-mono-tech text-[11px] font-semibold uppercase tracking-wider text-[#D4D4D8] hover:text-[#F4F4F0] hover:border-[#F4F4F0] cursor-pointer"
-              >
-                {language === 'fr' ? 'EN' : 'FR'}
-              </button>
-            </Tooltip>
-          </div>
+          <Tooltip label={t.studio.langSwitch} placement="bottom">
+            <button
+              type="button"
+              onClick={() => {
+                arcadeSynth.playClick();
+                onLanguageChange(language === 'fr' ? 'en' : 'fr');
+              }}
+              aria-label={t.studio.langSwitch}
+              className="btn-soft h-9 px-3 rounded-full text-[12px] font-medium text-[var(--ink-muted)] hover:text-[var(--ink)] hover:bg-[var(--surface)] cursor-pointer"
+            >
+              {language === 'fr' ? 'EN' : 'FR'}
+            </button>
+          </Tooltip>
+        </div>
+      </header>
 
-          <span className="hidden sm:inline font-mono-tech text-[11px] uppercase tracking-[0.14em] text-[#686870]">
-            SVG · PNG 4K · JPEG
-          </span>
-        </footer>
+      {/* Serene open center focus — pure whitespace, light Inter typography, two soft pills */}
+      <section className="w-full max-w-[600px] mx-auto flex flex-col items-center text-center px-2">
+        {/* Whisper-soft living geometric emblem */}
+        <div
+          aria-hidden="true"
+          className="mb-8 w-16 h-16 rounded-[22px] surface-card flex items-center justify-center"
+        >
+          <svg viewBox="0 0 64 64" className="w-9 h-9 text-[var(--ink)]" fill="none">
+            <circle cx="32" cy="32" r="22" stroke="currentColor" strokeOpacity="0.16" strokeWidth="1.2" />
+            <circle cx="32" cy="32" r="11" stroke="currentColor" strokeOpacity="0.16" strokeWidth="1.2" />
+            <line x1="10" y1="32" x2="54" y2="32" stroke="currentColor" strokeOpacity="0.12" strokeWidth="1.2" />
+            <line x1="32" y1="10" x2="32" y2="54" stroke="currentColor" strokeOpacity="0.12" strokeWidth="1.2" />
+            <path d="M 32 10 A 22 22 0 0 1 54 32 L 43 32 A 11 11 0 0 0 32 21 Z" fill="#EA581D" />
+            <path d="M 32 54 A 22 22 0 0 1 10 32 L 21 32 A 11 11 0 0 0 32 43 Z" fill="currentColor" />
+          </svg>
+        </div>
+
+        <h1 className="text-[clamp(2.5rem,5.4vw,4.4rem)] font-light tracking-[-0.04em] leading-[1.06] text-[var(--ink)]">
+          Binksy Shape
+        </h1>
+
+        <p className="mt-4 max-w-[440px] text-balance text-[15px] sm:text-[16px] font-normal leading-relaxed text-[var(--ink-muted)]">
+          {t.landing.tagline}
+        </p>
+
+        <div className="mt-10 flex flex-wrap items-center justify-center gap-3">
+          <button
+            type="button"
+            onClick={() => {
+              arcadeSynth.playMerge();
+              onOpenStudio();
+            }}
+            className="btn-soft h-12 px-7 rounded-full bg-[var(--ink)] text-[var(--surface)] text-[14px] font-medium inline-flex items-center gap-2.5 shadow-[0_10px_28px_rgba(15,17,23,0.14)] hover:opacity-90 cursor-pointer"
+          >
+            <span>{t.landing.openStudioTitle}</span>
+            <ArrowRight size={16} weight="regular" />
+          </button>
+
+          <button
+            type="button"
+            onClick={() => {
+              arcadeSynth.playGridSwap();
+              onCreateCustomGrid();
+            }}
+            className="btn-soft h-12 px-6 rounded-full surface-card text-[var(--ink)] text-[14px] font-medium inline-flex items-center gap-2 hover:bg-[var(--surface-hover)] cursor-pointer"
+          >
+            <Plus size={15} weight="regular" />
+            <span>{t.landing.createGridTitle}</span>
+          </button>
+        </div>
       </section>
 
-      {/* RIGHT STARK ACTION PANEL (Zero scroll, monumental clickable zones) */}
-      <section className="lg:col-span-6 xl:col-span-6 bg-[var(--surface)] text-[var(--ink)] flex flex-col min-h-0">
-        {/* ACTION 01 — OPEN STUDIO */}
-        <button
-          type="button"
-          onClick={() => {
-            arcadeSynth.playMerge();
-            onOpenStudio();
-          }}
-          className="group flex-1 w-full text-left px-6 sm:px-10 lg:px-14 py-6 sm:py-10 border-b border-[var(--border-strong)] flex flex-col justify-between cursor-pointer transition-colors duration-150 hover:bg-[#EA581D] hover:text-white focus:outline-none focus-visible:bg-[#EA581D] focus-visible:text-white"
-        >
-          <div className="flex items-center justify-between w-full">
-            <span className="font-mono-tech text-[11px] uppercase tracking-[0.18em] text-[var(--ink-muted)] group-hover:text-white/80">
-              01 / {t.landing.resumeLabel}
+      {/* Quiet bottom row: recent local projects as borderless pills */}
+      <footer className="w-full max-w-[1180px] mx-auto flex items-center justify-center min-h-[40px]">
+        {projects.length > 0 && (
+          <div className="flex items-center gap-2 overflow-x-auto max-w-full py-1">
+            <span className="text-[12px] text-[var(--ink-muted)] pr-1 shrink-0">
+              {t.landing.savedProjects}
             </span>
-            <ArrowUpRight
-              size={28}
-              weight="bold"
-              className="text-[var(--ink)] group-hover:text-white transition-transform duration-150 group-hover:translate-x-1 group-hover:-translate-y-1"
-            />
-          </div>
-
-          <div>
-            <span className="block font-brutal text-[clamp(2rem,4.4vw,4.2rem)] leading-[0.94] uppercase tracking-[-0.03em]">
-              {t.landing.openStudioTitle}
-            </span>
-            <span className="mt-3 block text-xs sm:text-sm text-[var(--ink-muted)] group-hover:text-white/85 max-w-md">
-              {t.landing.openStudioSub}
-            </span>
-          </div>
-        </button>
-
-        {/* ACTION 02 — CREATE CUSTOM GRID */}
-        <button
-          type="button"
-          onClick={() => {
-            arcadeSynth.playGridSwap();
-            onCreateCustomGrid();
-          }}
-          className="group flex-1 w-full text-left px-6 sm:px-10 lg:px-14 py-6 sm:py-10 border-b border-[var(--border-strong)] flex flex-col justify-between cursor-pointer transition-colors duration-150 hover:bg-[var(--ink)] hover:text-[var(--surface)] focus:outline-none focus-visible:bg-[var(--ink)] focus-visible:text-[var(--surface)]"
-        >
-          <div className="flex items-center justify-between w-full">
-            <span className="font-mono-tech text-[11px] uppercase tracking-[0.18em] text-[var(--ink-muted)] group-hover:text-[var(--surface)]/70">
-              02 / {t.landing.newGridLabel}
-            </span>
-            <Plus
-              size={28}
-              weight="bold"
-              className="text-[var(--ink)] group-hover:text-[#EA581D] transition-transform duration-150 group-hover:rotate-90"
-            />
-          </div>
-
-          <div>
-            <span className="block font-brutal text-[clamp(2rem,4.4vw,4.2rem)] leading-[0.94] uppercase tracking-[-0.03em]">
-              {t.landing.createGridTitle}
-            </span>
-            <span className="mt-3 block text-xs sm:text-sm text-[var(--ink-muted)] group-hover:text-[var(--surface)]/75 max-w-md">
-              {t.landing.createGridSub}
-            </span>
-          </div>
-        </button>
-
-        {/* COMPACT LOCAL PROJECTS BAR (Fits cleanly in the viewport, zero scroll) */}
-        <div className="shrink-0 px-6 sm:px-10 lg:px-14 py-4 bg-[var(--bg)] flex items-center justify-between gap-4 overflow-x-auto">
-          <div className="flex items-center gap-2 shrink-0">
-            <FolderOpen size={15} weight="bold" className="text-[#EA581D]" />
-            <span className="font-mono-tech text-[11px] uppercase tracking-[0.14em] text-[var(--ink-muted)]">
-              {t.landing.savedProjects} ({projects.length})
-            </span>
-          </div>
-
-          <div className="flex items-center gap-2 overflow-x-auto">
             {projects.slice(0, 4).map((proj) => (
               <button
                 key={proj.id}
@@ -223,14 +163,14 @@ export function LandingPage({
                   arcadeSynth.playClick();
                   onOpenProject(proj.id);
                 }}
-                className="btn-tactile shrink-0 h-8 px-3 border border-[var(--border-strong)] bg-[var(--surface)] text-xs font-semibold text-[var(--ink)] hover:border-[#EA581D] hover:text-[#EA581D] cursor-pointer whitespace-nowrap"
+                className="btn-soft shrink-0 h-8 px-3.5 rounded-full bg-[var(--surface)]/80 hover:bg-[var(--surface)] text-[12.5px] font-medium text-[var(--ink)] shadow-[0_2px_10px_rgba(15,17,23,0.03)] cursor-pointer whitespace-nowrap"
               >
                 {proj.name}
               </button>
             ))}
           </div>
-        </div>
-      </section>
+        )}
+      </footer>
     </main>
   );
 }

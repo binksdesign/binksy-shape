@@ -10,6 +10,7 @@ interface LockupCanvasProps {
   project: ProjectDocument;
   graph: PlanarGraph;
   language: Language;
+  inspectorOpen: boolean;
   onUpdateLockup: (patch: Partial<LockupConfig>) => void;
 }
 
@@ -17,6 +18,7 @@ export function LockupCanvas({
   project,
   graph,
   language,
+  inspectorOpen,
   onUpdateLockup,
 }: LockupCanvasProps) {
   const t = TRANSLATIONS[language];
@@ -117,41 +119,44 @@ export function LockupCanvas({
     : lockup.baseline.text;
 
   return (
-    <div className="relative flex-1 h-full overflow-hidden bg-[var(--canvas-bg)] flex flex-col items-center justify-center p-4 sm:p-8 select-none">
-      <div
-        aria-hidden="true"
-        className="pointer-events-none absolute inset-0 opacity-35"
-        style={{
-          backgroundImage: 'radial-gradient(var(--border) 1px, transparent 1px)',
-          backgroundSize: '24px 24px',
-        }}
-      />
-
-      <div className="relative z-10 w-full max-w-[920px] flex flex-col items-center">
+    <div
+      className={`relative flex-1 h-full overflow-hidden bg-[var(--canvas-bg)] flex flex-col items-center justify-center pt-16 pb-16 px-6 sm:px-14 transition-[padding] duration-200 select-none ${
+        inspectorOpen ? 'lg:pr-[332px]' : 'lg:pr-14'
+      }`}
+    >
+      <div className="relative z-10 w-full max-w-[860px] flex flex-col items-center">
         <svg
           ref={svgRef}
           viewBox={`0 0 ${layout.frameW} ${layout.frameH}`}
           onPointerMove={handlePointerMove}
           onPointerUp={endDrag}
           onPointerCancel={endDrag}
-          className="w-full max-h-[70dvh] border border-[var(--border-strong)] touch-none"
+          className="w-full max-h-[68dvh] rounded-[28px] surface-card touch-none"
           style={{ backgroundColor: lockup.backgroundColor }}
         >
           {lockup.showRatioFrame && (
-            <g pointerEvents="none" stroke="#EA581D" strokeOpacity="0.3" strokeWidth="1.5" fill="none">
-              <rect x="40" y="40" width={layout.frameW - 80} height={layout.frameH - 80} strokeDasharray="8 8" />
-              <line x1={layout.frameW / 2} y1="24" x2={layout.frameW / 2} y2={layout.frameH - 24} strokeOpacity="0.16" />
-              <line x1="24" y1={layout.frameH / 2} x2={layout.frameW - 24} y2={layout.frameH / 2} strokeOpacity="0.16" />
+            <g pointerEvents="none" stroke="#EA581D" strokeOpacity="0.24" strokeWidth="1.4" fill="none">
+              <rect
+                x="40"
+                y="40"
+                width={layout.frameW - 80}
+                height={layout.frameH - 80}
+                rx="16"
+                strokeDasharray="8 8"
+              />
+              <line x1={layout.frameW / 2} y1="24" x2={layout.frameW / 2} y2={layout.frameH - 24} strokeOpacity="0.14" />
+              <line x1="24" y1={layout.frameH / 2} x2={layout.frameW - 24} y2={layout.frameH / 2} strokeOpacity="0.14" />
               <text
                 x="56"
                 y="70"
                 fill="#EA581D"
-                fillOpacity="0.78"
-                fontFamily="JetBrains Mono, monospace"
-                fontSize="18"
+                fillOpacity="0.65"
+                fontFamily="Inter, sans-serif"
+                fontWeight="500"
+                fontSize="16"
                 stroke="none"
               >
-                {lockup.ratioPreset} ({layout.frameW} × {layout.frameH})
+                {lockup.ratioPreset} · {layout.frameW} × {layout.frameH}
               </text>
             </g>
           )}
@@ -163,7 +168,7 @@ export function LockupCanvas({
               x2={snapGuideX}
               y2={layout.frameH}
               stroke="#EA581D"
-              strokeWidth="2"
+              strokeWidth="1.8"
               strokeDasharray="6 6"
               pointerEvents="none"
             />
@@ -175,13 +180,12 @@ export function LockupCanvas({
               x2={layout.frameW}
               y2={snapGuideY}
               stroke="#EA581D"
-              strokeWidth="2"
+              strokeWidth="1.8"
               strokeDasharray="6 6"
               pointerEvents="none"
             />
           )}
 
-          {/* Live synchronized sculpted symbol (with perspective applied if enabled) */}
           <g id="lockup-symbol">
             {symbolPaths.length > 0 ? (
               <g transform={symTransform}>
@@ -202,20 +206,24 @@ export function LockupCanvas({
                   y={layout.symbolY}
                   width={layout.symbolSize}
                   height={layout.symbolSize}
+                  rx="24"
                   fill="none"
                   stroke="#EA581D"
-                  strokeWidth="3"
+                  strokeOpacity="0.45"
+                  strokeWidth="2.5"
                   strokeDasharray="10 8"
                 />
                 <text
                   x={layout.symbolX + layout.symbolSize / 2}
-                  y={layout.symbolY + layout.symbolSize / 2 + 8}
+                  y={layout.symbolY + layout.symbolSize / 2 + 6}
                   textAnchor="middle"
                   fill="#EA581D"
-                  fontFamily="JetBrains Mono, monospace"
-                  fontSize="22"
+                  fillOpacity="0.7"
+                  fontFamily="Inter, sans-serif"
+                  fontWeight="500"
+                  fontSize="20"
                 >
-                  SYMBOLE
+                  Symbole
                 </text>
               </g>
             )}
@@ -254,7 +262,7 @@ export function LockupCanvas({
           )}
         </svg>
 
-        <p className="mt-3 text-[11px] font-mono-tech uppercase tracking-wide text-[var(--ink-muted)] text-center">
+        <p className="mt-4 text-[12px] text-[var(--ink-muted)]/80 text-center">
           {t.studio.lockup.dragHint}
         </p>
       </div>

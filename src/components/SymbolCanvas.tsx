@@ -1,12 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import {
-  ArrowsOutSimple,
-  Cube,
-  Eye,
-  EyeSlash,
-  Minus,
-  Plus,
-} from '@phosphor-icons/react';
+import { Cube, Minus, Plus } from '@phosphor-icons/react';
 import type {
   Language,
   PerspectiveConfig,
@@ -14,6 +7,7 @@ import type {
   PrimitiveShape,
   ProjectDocument,
   StudioTool,
+  ThemeMode,
 } from '@/types/project';
 import { TRANSLATIONS } from '@/i18n/translations';
 import { ARTBOARD_CENTER, ARTBOARD_SIZE, getSymmetricPoints, roundN } from '@/engine/geometry';
@@ -25,10 +19,7 @@ import {
   type PlanarGraph,
 } from '@/engine/planarBuilder';
 import { buildSymbolGeometry } from '@/engine/exportEngine';
-import {
-  computeDestinationQuad,
-  isPerspectiveActive,
-} from '@/engine/perspective';
+import { computeDestinationQuad, isPerspectiveActive } from '@/engine/perspective';
 import { makeId } from '@/storage/projectStore';
 import { Tooltip } from './Tooltip';
 
@@ -37,11 +28,12 @@ interface SymbolCanvasProps {
   graph: PlanarGraph;
   tool: StudioTool;
   language: Language;
+  theme: ThemeMode;
+  inspectorOpen: boolean;
   onMergeFaces: (faceKeys: string[]) => void;
   onSubtractFaces: (faceKeys: string[]) => void;
   onPaintFace: (faceKey: string) => void;
   onAddPrimitive: (prim: PrimitiveShape) => void;
-  onToggleGrid: () => void;
   onUpdatePerspective: (next: PerspectiveConfig, recordHistory?: boolean) => void;
   onSelectPerspectiveTool: () => void;
 }
@@ -51,11 +43,12 @@ export function SymbolCanvas({
   graph,
   tool,
   language,
+  theme,
+  inspectorOpen,
   onMergeFaces,
   onSubtractFaces,
   onPaintFace,
   onAddPrimitive,
-  onToggleGrid,
   onUpdatePerspective,
   onSelectPerspectiveTool,
 }: SymbolCanvasProps) {
@@ -77,7 +70,6 @@ export function SymbolCanvas({
   const [drawStart, setDrawStart] = useState<Point2D | null>(null);
   const [drawCurrent, setDrawCurrent] = useState<Point2D | null>(null);
 
-  // Active corner handle being dragged in Perspective tool (0: TL, 1: TR, 2: BR, 3: BL)
   const [draggingCornerIdx, setDraggingCornerIdx] = useState<number | null>(null);
   const cornerDragOriginRef = useRef<{
     startPt: Point2D;
@@ -116,7 +108,6 @@ export function SymbolCanvas({
     };
   }, []);
 
-  /** All planar face keys currently occupied by any active shape */
   const filledFaceKeys = useMemo(() => {
     const set = new Set<string>();
     for (const s of project.shapes) {
@@ -126,7 +117,6 @@ export function SymbolCanvas({
   }, [project.shapes]);
 
   const perspActive = isPerspectiveActive(project.perspective);
-  /** Show warped perspective on canvas when in Perspective tool OR when inspecting with grid hidden */
   const renderWithPerspective =
     tool === 'perspective' || (!project.showGrid && perspActive);
 
@@ -191,7 +181,7 @@ export function SymbolCanvas({
 
   const handleWheel = useCallback((e: React.WheelEvent) => {
     e.preventDefault();
-    const factor = e.deltaY < 0 ? 1.12 : 0.89;
+    const factor = e.deltaY < 0 ? 1.1 : 0.91;
     setZoom((z) => Math.max(0.45, Math.min(4.5, Number((z * factor).toFixed(3)))));
   }, []);
 
@@ -232,10 +222,7 @@ export function SymbolCanvas({
       return;
     }
 
-    if (tool === 'perspective') {
-      // Corner handles capture their own pointerDown; clicking empty area in perspective does nothing
-      return;
-    }
+    if (tool === 'perspective') return;
 
     const pt = clientToArtboard(e.clientX, e.clientY);
 
@@ -248,17 +235,13 @@ export function SymbolCanvas({
 
     const face = hitTestFace(graph, pt);
     if (tool === 'livePaint') {
-      if (face) {
-        onPaintFace(face.key);
-      }
+      if (face) onPaintFace(face.key);
       return;
     }
 
     if (tool === 'shapeBuilder' || tool === 'eraser') {
       const explicitSubtract = tool === 'eraser' || e.altKey || altPressed;
       const startWasFilled = !!(face && filledFaceKeys.has(face.key));
-      // Single click on an already filled cell in Shape Builder previews & executes delete;
-      // dragging across 2+ cells switches cleanly to merge (unless Alt/Eraser is active)!
       const initialSubtract = explicitSubtract || (tool === 'shapeBuilder' && startWasFilled);
 
       activeBuilderDragRef.current = true;
@@ -440,18 +423,14 @@ export function SymbolCanvas({
       setDragFaceKeys([]);
 
       if (keysToCommit.length > 0) {
-        if (isSub) {
-          onSubtractFaces(keysToCommit);
-        } else {
-          onMergeFaces(keysToCommit);
-        }
+        if (isSub) onSubtractFaces(keysToCommit);
+        else onMergeFaces(keysToCommit);
       }
     }
   };
 
   const gridPaths = useMemo(() => graph.curves.map(curveToSvgPath), [graph.curves]);
 
-  // Hovered face (+ live symmetric mirror previews!)
   const hoverKeys = useMemo(() => {
     if (
       !hoveredFaceKey ||
@@ -484,27 +463,17 @@ export function SymbolCanvas({
     setPan({ x: 0, y: 0 });
   };
 
-  const cornerLabels = ['TL', 'TR', 'BR', 'BL'];
-
   return (
     <div
       ref={containerRef}
       onWheel={handleWheel}
       className="relative flex-1 h-full overflow-hidden bg-[var(--canvas-bg)] select-none"
     >
-      {/* Subtle architectural engineering dot grid */}
+      {/* Pure calm centered floating artboard — zero borders, zero background noise */}
       <div
-        aria-hidden="true"
-        className="pointer-events-none absolute inset-0 opacity-40"
-        style={{
-          backgroundImage: 'radial-gradient(var(--border) 1px, transparent 1px)',
-          backgroundSize: '24px 24px',
-        }}
-      />
-
-      {/* Interactive pan/zoom stage */}
-      <div
-        className="w-full h-full flex items-center justify-center p-4 sm:p-7"
+        className={`w-full h-full flex items-center justify-center pt-16 pb-16 px-6 sm:px-20 transition-[padding] duration-200 ${
+          inspectorOpen ? 'lg:pr-[332px]' : 'lg:pr-20'
+        }`}
         style={{
           transform: `translate(${pan.x}px, ${pan.y}px) scale(${zoom})`,
           transformOrigin: 'center center',
@@ -521,7 +490,7 @@ export function SymbolCanvas({
             setHoveredFaceKey(null);
             setSnapPreview(null);
           }}
-          className={`w-full h-full max-w-[700px] max-h-[700px] border border-[var(--border-strong)] bg-[var(--surface)] touch-none ${cursorClass}`}
+          className={`w-full h-full max-w-[660px] max-h-[660px] rounded-[28px] surface-card touch-none ${cursorClass}`}
         >
           {/* Reference sketch underlay */}
           {project.reference && project.reference.visible && (
@@ -537,14 +506,14 @@ export function SymbolCanvas({
             />
           )}
 
-          {/* Symmetry guide axes when live symmetry is enabled */}
+          {/* Symmetry guide axes */}
           {project.symmetry !== 'none' && project.showGrid && tool !== 'perspective' && (
-            <g pointerEvents="none" stroke="#EA581D" strokeOpacity="0.48" strokeWidth="1.5" strokeDasharray="8 6">
+            <g pointerEvents="none" stroke="#EA581D" strokeOpacity="0.4" strokeWidth="1.4" strokeDasharray="8 6">
               {(project.symmetry === 'mirrorX' || project.symmetry === 'quad' || project.symmetry === 'radial4') && (
-                <line x1={ARTBOARD_CENTER} y1={24} x2={ARTBOARD_CENTER} y2={ARTBOARD_SIZE - 24} />
+                <line x1={ARTBOARD_CENTER} y1={28} x2={ARTBOARD_CENTER} y2={ARTBOARD_SIZE - 28} />
               )}
               {(project.symmetry === 'mirrorY' || project.symmetry === 'quad' || project.symmetry === 'radial4') && (
-                <line x1={24} y1={ARTBOARD_CENTER} x2={ARTBOARD_SIZE - 24} y2={ARTBOARD_CENTER} />
+                <line x1={28} y1={ARTBOARD_CENTER} x2={ARTBOARD_SIZE - 28} y2={ARTBOARD_CENTER} />
               )}
               {(project.symmetry === 'radial6' || project.symmetry === 'radial8') &&
                 Array.from({ length: project.symmetry === 'radial6' ? 3 : 4 }).map((_, i, arr) => {
@@ -552,27 +521,35 @@ export function SymbolCanvas({
                   return (
                     <line
                       key={i}
-                      x1={ARTBOARD_CENTER - Math.cos(a) * 470}
-                      y1={ARTBOARD_CENTER - Math.sin(a) * 470}
-                      x2={ARTBOARD_CENTER + Math.cos(a) * 470}
-                      y2={ARTBOARD_CENTER + Math.sin(a) * 470}
+                      x1={ARTBOARD_CENTER - Math.cos(a) * 465}
+                      y1={ARTBOARD_CENTER - Math.sin(a) * 465}
+                      x2={ARTBOARD_CENTER + Math.cos(a) * 465}
+                      y2={ARTBOARD_CENTER + Math.sin(a) * 465}
                     />
                   );
                 })}
             </g>
           )}
 
-          {/* Sculpted merged shapes (flat during cell editing, warped in Perspective tool or Grid-Hidden preview) */}
+          {/* Sculpted merged shapes (dark monochrome adapts cleanly on dark artboard for legibility) */}
           <g id="active-shapes">
-            {symbolGeom.paths.map((shape) => (
-              <path
-                key={shape.id}
-                d={shape.d}
-                fill={shape.fill}
-                fillOpacity={project.portfolioMode ? shape.opacity * 0.88 : shape.opacity}
-                fillRule="evenodd"
-              />
-            ))}
+            {symbolGeom.paths.map((shape) => {
+              const lc = shape.fill.toLowerCase();
+              const displayFill =
+                theme === 'dark' &&
+                (lc === '#000000' || lc === '#111111' || lc === '#141518' || lc === '#161618')
+                  ? '#F3F4F6'
+                  : shape.fill;
+              return (
+                <path
+                  key={shape.id}
+                  d={shape.d}
+                  fill={displayFill}
+                  fillOpacity={project.portfolioMode ? shape.opacity * 0.88 : shape.opacity}
+                  fillRule="evenodd"
+                />
+              );
+            })}
           </g>
 
           {/* Grid & primitive construction lines */}
@@ -584,8 +561,8 @@ export function SymbolCanvas({
                   d={d}
                   fill="none"
                   stroke={project.portfolioMode ? 'var(--ink)' : 'var(--grid-stroke)'}
-                  strokeOpacity={tool === 'perspective' ? 0.12 : project.portfolioMode ? 0.34 : 1}
-                  strokeWidth={project.portfolioMode ? 1.4 : 1.5}
+                  strokeOpacity={tool === 'perspective' ? 0.12 : project.portfolioMode ? 0.3 : 1}
+                  strokeWidth={project.portfolioMode ? 1.3 : 1.4}
                 />
               ))}
             </g>
@@ -601,7 +578,7 @@ export function SymbolCanvas({
                 height={symbolGeom.bbox.height}
                 fill="none"
                 stroke="#EA581D"
-                strokeWidth="1.5"
+                strokeWidth="1.4"
                 strokeDasharray="6 5"
               />
               <text
@@ -609,15 +586,16 @@ export function SymbolCanvas({
                 y={Math.max(28, symbolGeom.bbox.minY - 12)}
                 textAnchor="middle"
                 fill="#EA581D"
-                fontSize="16"
-                fontFamily="JetBrains Mono, monospace"
+                fontSize="15"
+                fontFamily="Inter, sans-serif"
+                fontWeight="500"
               >
-                {Math.round(symbolGeom.bbox.width)} × {Math.round(symbolGeom.bbox.height)} u
+                {Math.round(symbolGeom.bbox.width)} × {Math.round(symbolGeom.bbox.height)}
               </text>
             </g>
           )}
 
-          {/* Snap / anchor nodes (hidden automatically when grid is hidden so pure preview stays spotless) */}
+          {/* Snap / anchor nodes */}
           {((project.showGrid && project.showSnapNodes) || project.portfolioMode || isDrawTool) &&
             tool !== 'perspective' && (
               <g pointerEvents="none">
@@ -626,17 +604,17 @@ export function SymbolCanvas({
                     key={idx}
                     cx={n.x}
                     cy={n.y}
-                    r={project.portfolioMode ? 3.2 : isDrawTool ? 3.2 : 2.0}
+                    r={project.portfolioMode || isDrawTool ? 3.2 : 1.8}
                     fill="var(--surface)"
                     stroke={project.portfolioMode || isDrawTool ? '#EA581D' : 'var(--ink-muted)'}
-                    strokeOpacity={project.portfolioMode || isDrawTool ? 0.85 : 0.42}
-                    strokeWidth="1.25"
+                    strokeOpacity={project.portfolioMode || isDrawTool ? 0.85 : 0.38}
+                    strokeWidth="1.2"
                   />
                 ))}
               </g>
             )}
 
-          {/* Live hover highlight on planar cells (Red = single click deletes filled cell, Orange = add/merge) */}
+          {/* Live hover highlight (soft red = auto-delete filled cell, soft orange = add/merge) */}
           {hoverKeys.length > 0 && (
             <g pointerEvents="none">
               {hoverKeys.map((k) => {
@@ -646,10 +624,10 @@ export function SymbolCanvas({
                   <path
                     key={k}
                     d={face.svgPath}
-                    fill={hoverIsDelete ? '#DC2626' : '#EA581D'}
-                    fillOpacity={hoverIsDelete ? '0.28' : '0.22'}
-                    stroke={hoverIsDelete ? '#DC2626' : '#EA581D'}
-                    strokeWidth="2.5"
+                    fill={hoverIsDelete ? '#E5484D' : '#EA581D'}
+                    fillOpacity={hoverIsDelete ? '0.24' : '0.18'}
+                    stroke={hoverIsDelete ? '#E5484D' : '#EA581D'}
+                    strokeWidth="2.2"
                     fillRule="evenodd"
                   />
                 );
@@ -667,10 +645,10 @@ export function SymbolCanvas({
                   <path
                     key={k}
                     d={face.svgPath}
-                    fill={dragIsSubtract ? '#DC2626' : '#EA581D'}
-                    fillOpacity="0.38"
-                    stroke={dragIsSubtract ? '#DC2626' : '#EA581D'}
-                    strokeWidth="3"
+                    fill={dragIsSubtract ? '#E5484D' : '#EA581D'}
+                    fillOpacity="0.34"
+                    stroke={dragIsSubtract ? '#E5484D' : '#EA581D'}
+                    strokeWidth="2.6"
                     fillRule="evenodd"
                   />
                 );
@@ -683,18 +661,18 @@ export function SymbolCanvas({
             <polyline
               points={dragTrail.map((p) => `${roundN(p.x)},${roundN(p.y)}`).join(' ')}
               fill="none"
-              stroke={dragIsSubtract ? '#DC2626' : '#EA581D'}
-              strokeWidth="4.5"
+              stroke={dragIsSubtract ? '#E5484D' : '#EA581D'}
+              strokeWidth="4"
               strokeLinecap="round"
               strokeLinejoin="round"
-              strokeDasharray="10 8"
+              strokeDasharray="9 8"
               pointerEvents="none"
             />
           )}
 
           {/* Live magnetic primitive drawing preview */}
           {drawStart && drawCurrent && (
-            <g pointerEvents="none" stroke="#EA581D" strokeWidth="2.5" fill="rgba(234,88,29,0.08)">
+            <g pointerEvents="none" stroke="#EA581D" strokeWidth="2.2" fill="rgba(234,88,29,0.07)">
               {tool === 'drawCircle' && (
                 <circle
                   cx={drawStart.x}
@@ -737,39 +715,37 @@ export function SymbolCanvas({
             </g>
           )}
 
-          {/* Magnetic snap indicator ring */}
+          {/* Soft circular magnetic snap ring */}
           {snapPreview && (
-            <rect
-              x={snapPreview.x - 8}
-              y={snapPreview.y - 8}
-              width="16"
-              height="16"
-              fill="none"
+            <circle
+              cx={snapPreview.x}
+              cy={snapPreview.y}
+              r="8"
+              fill="rgba(234,88,29,0.12)"
               stroke="#EA581D"
-              strokeWidth="2.5"
+              strokeWidth="2.2"
               pointerEvents="none"
             />
           )}
 
-          {/* Interactive 4-Corner Perspective Cage (visible whenever Perspective tool W is active) */}
+          {/* Clean 4-corner Perspective Cage with soft circular handles */}
           {tool === 'perspective' && project.shapes.length > 0 && (
             <g id="perspective-cage">
               <polygon
                 points={perspQuad.map((p) => `${roundN(p.x)},${roundN(p.y)}`).join(' ')}
                 fill="none"
                 stroke="#EA581D"
-                strokeWidth="2.2"
-                strokeDasharray="8 6"
+                strokeWidth="2"
+                strokeDasharray="7 6"
                 pointerEvents="none"
               />
-              {/* Internal perspective crosshairs */}
               <line
                 x1={perspQuad[0].x}
                 y1={perspQuad[0].y}
                 x2={perspQuad[2].x}
                 y2={perspQuad[2].y}
                 stroke="#EA581D"
-                strokeOpacity="0.32"
+                strokeOpacity="0.22"
                 strokeWidth="1.2"
                 pointerEvents="none"
               />
@@ -779,45 +755,25 @@ export function SymbolCanvas({
                 x2={perspQuad[3].x}
                 y2={perspQuad[3].y}
                 stroke="#EA581D"
-                strokeOpacity="0.32"
+                strokeOpacity="0.22"
                 strokeWidth="1.2"
                 pointerEvents="none"
               />
-              {/* 4 draggable brutalist square handles */}
               {perspQuad.map((pt, idx) => (
                 <g
                   key={idx}
                   onPointerDown={(e) => handleCornerPointerDown(idx, e)}
                   className="cursor-move"
                 >
-                  <rect
-                    x={pt.x - 14}
-                    y={pt.y - 14}
-                    width="28"
-                    height="28"
-                    fill="transparent"
-                  />
-                  <rect
-                    x={pt.x - 8}
-                    y={pt.y - 8}
-                    width="16"
-                    height="16"
+                  <circle cx={pt.x} cy={pt.y} r="18" fill="transparent" />
+                  <circle
+                    cx={pt.x}
+                    cy={pt.y}
+                    r="8.5"
                     fill={draggingCornerIdx === idx ? '#EA581D' : '#FFFFFF'}
-                    stroke="#111111"
-                    strokeWidth="2.5"
+                    stroke="#EA581D"
+                    strokeWidth="2.6"
                   />
-                  <text
-                    x={pt.x}
-                    y={pt.y - 16}
-                    textAnchor="middle"
-                    fill="#EA581D"
-                    fontSize="13"
-                    fontWeight="700"
-                    fontFamily="JetBrains Mono, monospace"
-                    pointerEvents="none"
-                  >
-                    {cornerLabels[idx]}
-                  </text>
                 </g>
               ))}
             </g>
@@ -825,11 +781,15 @@ export function SymbolCanvas({
         </svg>
       </div>
 
-      {/* Top contextual banner: Empty hint OR Perspective active jump button */}
+      {/* Whisper-quiet empty hint (no border, no box, disappears as soon as you draw) */}
       {project.shapes.length === 0 ? (
-        <div className="pointer-events-none absolute top-3 left-1/2 -translate-x-1/2 px-3.5 py-1 bg-[var(--surface)] border border-[var(--border-strong)] text-[11px] font-mono-tech uppercase tracking-wide text-[var(--ink)] whitespace-nowrap">
+        <p
+          className={`pointer-events-none absolute bottom-5 left-1/2 -translate-x-1/2 text-[12px] text-[var(--ink-muted)]/80 whitespace-nowrap transition-[margin] duration-200 ${
+            inspectorOpen ? 'lg:-ml-[148px]' : ''
+          }`}
+        >
           {t.studio.emptySymbolHint}
-        </div>
+        </p>
       ) : (
         perspActive &&
         tool !== 'perspective' &&
@@ -837,87 +797,54 @@ export function SymbolCanvas({
           <button
             type="button"
             onClick={onSelectPerspectiveTool}
-            className="btn-tactile absolute top-3 left-1/2 -translate-x-1/2 px-3 py-1 bg-[#111111] text-[#F4F4F0] border border-[#EA581D] text-[11px] font-mono-tech uppercase tracking-wide inline-flex items-center gap-1.5 cursor-pointer hover:bg-[#EA581D] hover:text-white whitespace-nowrap"
+            className={`btn-soft absolute bottom-5 left-1/2 -translate-x-1/2 h-8 px-3.5 rounded-full surface-float text-[12px] font-medium text-[var(--ink)] inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap transition-[margin] duration-200 ${
+              inspectorOpen ? 'lg:-ml-[148px]' : ''
+            }`}
           >
-            <Cube size={13} weight="bold" />
+            <Cube size={14} weight="regular" className="text-[var(--accent)]" />
             <span>{t.studio.perspective.activeBanner}</span>
           </button>
         )
       )}
 
-      {/* Bottom editorial brutalist canvas controls */}
-      <div className="absolute bottom-3 left-3 right-3 flex items-center justify-between gap-2 pointer-events-none">
-        <div className="hidden md:flex items-center gap-2.5 px-3 py-1.5 bg-[var(--surface)] border border-[var(--border-strong)] text-[11px] font-mono-tech text-[var(--ink)] pointer-events-auto">
-          <span>
-            {graph.faces.length} {t.studio.panels.regionsCount}
-          </span>
-          <span className="text-[var(--ink-muted)]">/</span>
-          <span>
-            {symbolGeom.paths.length} {t.studio.panels.shapesCount}
-          </span>
-        </div>
-
-        <div className="ml-auto flex items-center gap-1.5 pointer-events-auto">
-          {/* Quick Hide/Show Grid button right on canvas bar */}
-          <Tooltip
-            label={project.showGrid ? t.studio.hideGrid : t.studio.showGridBtn}
-            shortcut="G"
-            placement="top"
+      {/* Compact borderless floating Zoom pill */}
+      <div
+        className={`absolute bottom-5 flex items-center gap-0.5 p-1 rounded-full surface-float transition-[right] duration-200 ${
+          inspectorOpen ? 'right-5 lg:right-[336px]' : 'right-5'
+        }`}
+      >
+        <Tooltip label={t.studio.zoomOut} placement="top">
+          <button
+            type="button"
+            onClick={() => setZoom((z) => Math.max(0.45, Number((z / 1.2).toFixed(2))))}
+            aria-label={t.studio.zoomOut}
+            className="btn-soft w-7 h-7 rounded-full flex items-center justify-center text-[var(--ink-muted)] hover:text-[var(--ink)] hover:bg-[var(--surface-subtle)] cursor-pointer"
           >
-            <button
-              type="button"
-              onClick={onToggleGrid}
-              aria-label={project.showGrid ? t.studio.hideGrid : t.studio.showGridBtn}
-              className={`btn-tactile h-8 px-2.5 border text-[11px] font-mono-tech font-semibold uppercase inline-flex items-center gap-1.5 cursor-pointer ${
-                project.showGrid
-                  ? 'border-[var(--border-strong)] bg-[var(--surface)] text-[var(--ink)] hover:bg-[var(--surface-subtle)]'
-                  : 'border-[var(--accent)] bg-[var(--accent)] text-white'
-              }`}
-            >
-              {project.showGrid ? <Eye size={14} weight="bold" /> : <EyeSlash size={14} weight="bold" />}
-              <span className="hidden sm:inline">
-                {project.showGrid ? t.studio.hideGrid : t.studio.showGridBtn}
-              </span>
-            </button>
-          </Tooltip>
+            <Minus size={13} weight="regular" />
+          </button>
+        </Tooltip>
 
-          {/* Zoom controls */}
-          <div className="flex items-center border border-[var(--border-strong)] bg-[var(--surface)] divide-x divide-[var(--border)]">
-            <Tooltip label={t.studio.zoomOut} placement="top">
-              <button
-                type="button"
-                onClick={() => setZoom((z) => Math.max(0.45, Number((z / 1.2).toFixed(2))))}
-                aria-label={t.studio.zoomOut}
-                className="w-8 h-8 flex items-center justify-center text-[var(--ink)] hover:bg-[var(--surface-subtle)] cursor-pointer"
-              >
-                <Minus size={13} weight="bold" />
-              </button>
-            </Tooltip>
-            <span className="px-2.5 text-[11px] font-mono-tech font-semibold text-[var(--ink)] min-w-[48px] text-center">
-              {Math.round(zoom * 100)}%
-            </span>
-            <Tooltip label={t.studio.zoomIn} placement="top">
-              <button
-                type="button"
-                onClick={() => setZoom((z) => Math.min(4.5, Number((z * 1.2).toFixed(2))))}
-                aria-label={t.studio.zoomIn}
-                className="w-8 h-8 flex items-center justify-center text-[var(--ink)] hover:bg-[var(--surface-subtle)] cursor-pointer"
-              >
-                <Plus size={13} weight="bold" />
-              </button>
-            </Tooltip>
-            <Tooltip label={t.studio.zoomFit} placement="top">
-              <button
-                type="button"
-                onClick={resetView}
-                aria-label={t.studio.zoomFit}
-                className="w-8 h-8 flex items-center justify-center text-[var(--ink-muted)] hover:text-[var(--ink)] hover:bg-[var(--surface-subtle)] cursor-pointer"
-              >
-                <ArrowsOutSimple size={13} weight="bold" />
-              </button>
-            </Tooltip>
-          </div>
-        </div>
+        <Tooltip label={t.studio.zoomFit} placement="top">
+          <button
+            type="button"
+            onClick={resetView}
+            aria-label={t.studio.zoomFit}
+            className="btn-soft h-7 px-2 rounded-full num-tabular text-[11.5px] font-medium text-[var(--ink)] hover:bg-[var(--surface-subtle)] cursor-pointer min-w-[44px]"
+          >
+            {Math.round(zoom * 100)}%
+          </button>
+        </Tooltip>
+
+        <Tooltip label={t.studio.zoomIn} placement="top">
+          <button
+            type="button"
+            onClick={() => setZoom((z) => Math.min(4.5, Number((z * 1.2).toFixed(2))))}
+            aria-label={t.studio.zoomIn}
+            className="btn-soft w-7 h-7 rounded-full flex items-center justify-center text-[var(--ink-muted)] hover:text-[var(--ink)] hover:bg-[var(--surface-subtle)] cursor-pointer"
+          >
+            <Plus size={13} weight="regular" />
+          </button>
+        </Tooltip>
       </div>
     </div>
   );
