@@ -12,7 +12,6 @@ export type GridFamilyId =
   | 'polygon'
   | 'star'
   | 'golden'
-  | 'monogram'
   | 'free';
 
 export type SymmetryMode =

@@ -102,7 +102,7 @@ describe('BINKSY SHAPE - Export, Perspective & Project Persistence Conformance',
   });
 
   it('duplicates projects independently, migrates legacy presets, and round-trips .binksyshape.json cleanly', () => {
-    const original = createProjectDocument('Blason Alpha', 'shield-tri-circle', true);
+    const original = createProjectDocument('Blason Alpha', 'pack-shield-05', true);
     original.perspective = applyPerspectivePreset('wallLeft');
     const copy = duplicateProjectDocument(original, 'Copie');
     expect(copy.id).not.toBe(original.id);
@@ -117,7 +117,7 @@ describe('BINKSY SHAPE - Export, Perspective & Project Persistence Conformance',
     const imported = parseProjectJson(raw);
     expect(imported).not.toBeNull();
     expect(imported!.name).toBe('Blason Alpha');
-    expect(imported!.grid.presetId).toBe('shield-tri-circle');
+    expect(imported!.grid.presetId).toBe('pack-shield-05');
     expect(imported!.perspective.preset).toBe('wallLeft');
 
     // Legacy saved project migration (old preset ID & no perspective field)

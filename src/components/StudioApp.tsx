@@ -5,6 +5,8 @@ import {
   ArrowsClockwise,
   BookmarkSimple,
   CaretDown,
+  CaretLeft,
+  CaretRight,
   Check,
   Circle,
   Copy,
@@ -30,6 +32,9 @@ import {
   Shapes,
   Shuffle,
   SidebarSimple,
+  SlidersHorizontal,
+  SquaresFour,
+  Star,
   Trash,
   UploadSimple,
   X,
@@ -59,8 +64,10 @@ import {
   generateGridCurves,
   generateSurpriseGrid,
   getActiveGridParams,
-  getPresetsByFamily,
+  getPresetThumbnailPath,
+  getSubSeriesForFamily,
   GRID_FAMILIES,
+  GRID_PRESETS,
   primitivesToCurves,
 } from '@/engine/grids';
 import {
@@ -99,6 +106,11 @@ import { LockupCanvas, type LockupSelectableTarget } from './LockupCanvas';
 import { MicroPreview } from './MicroPreview';
 import { ProjectsModal } from './ProjectsModal';
 import { ExportModal } from './ExportModal';
+import {
+  GridGalleryModal,
+  type GridComplexityFilter,
+  type GridSortMode,
+} from './GridGalleryModal';
 
 interface StudioAppProps {
   language: Language;
@@ -138,17 +150,81 @@ const LOCKUP_BG_PRESETS = ['#FFFFFF', '#F4F4F2', '#141518', '#EA581D', '#E8E6E1'
 const RATIO_KEYS: LockupRatioPreset[] = ['1:1', '1:1.618', '3:2', '2:1', '4:3', '16:9'];
 const SYMMETRY_MODES: SymmetryMode[] = ['none', 'mirrorX', 'mirrorY', 'quad', 'radial4', 'radial6', 'radial8'];
 
-function MiniPresetIcon({ presetId }: { presetId: string }) {
-  const paths = useMemo(() => {
-    const cfg = createGridConfig(presetId);
-    return generateGridCurves(cfg).slice(0, 36).map(curveToSvgPath);
-  }, [presetId]);
+const FAVORITE_GRIDS_STORAGE_KEY = 'binksy-shape:favorite-grids:v1';
+
+function normalizeSearchToken(raw: string): string {
+  return raw
+    .toLowerCase()
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .trim();
+}
+
+function isHexDark(hex: string): boolean {
+  const clean = hex.replace('#', '').trim();
+  if (clean.length !== 6) return false;
+  const r = parseInt(clean.slice(0, 2), 16);
+  const g = parseInt(clean.slice(2, 4), 16);
+  const b = parseInt(clean.slice(4, 6), 16);
+  if (Number.isNaN(r) || Number.isNaN(g) || Number.isNaN(b)) return false;
+  return (0.299 * r + 0.587 * g + 0.114 * b) < 145;
+}
+
+function CustomColorSwatch({
+  value,
+  presets,
+  label,
+  onChange,
+}: {
+  value: string;
+  presets: string[];
+  label: string;
+  onChange: (nextHex: string) => void;
+}) {
+  const isCustomActive = !presets.some((hex) => hex.toLowerCase() === value.toLowerCase());
+  const darkFill = isHexDark(value);
+  return (
+    <Tooltip label={label} placement="top">
+      <label
+        aria-label={label}
+        className={`relative w-6 h-6 rounded-full cursor-pointer transition-transform inline-flex items-center justify-center shrink-0 ${
+          isCustomActive
+            ? 'scale-110 ring-2 ring-offset-2 ring-offset-[var(--surface)] ring-[var(--ink)] shadow-[inset_0_0_0_1px_rgba(0,0,0,0.12)]'
+            : 'bg-[var(--surface-subtle)] hover:bg-[var(--surface-hover)] hover:scale-105 border-[1.5px] border-dashed border-[var(--ink-muted)]/60 text-[var(--ink)]'
+        }`}
+        style={isCustomActive ? { backgroundColor: value } : undefined}
+      >
+        <Plus
+          size={12}
+          weight="bold"
+          aria-hidden="true"
+          className={
+            isCustomActive
+              ? darkFill
+                ? 'text-white drop-shadow-[0_1px_1px_rgba(0,0,0,0.35)]'
+                : 'text-[#141518]'
+              : 'text-[var(--ink)]'
+          }
+        />
+        <input
+          type="color"
+          value={value}
+          onChange={(e) => onChange(e.target.value)}
+          aria-label={label}
+          className="sr-only"
+        />
+      </label>
+    </Tooltip>
+  );
+}
+
+function MiniPresetIcon({ presetId, curveCount }: { presetId: string; curveCount?: number }) {
+  const pathD = useMemo(() => getPresetThumbnailPath(presetId), [presetId]);
+  const strokeW = (curveCount ?? 24) > 60 ? 7 : 11;
 
   return (
-    <svg viewBox="0 0 1000 1000" className="w-8 h-8 shrink-0" aria-hidden="true">
-      {paths.map((d, i) => (
-        <path key={i} d={d} fill="none" stroke="currentColor" strokeWidth="14" />
-      ))}
+    <svg viewBox="0 0 1000 1000" className="w-11 h-11 shrink-0" aria-hidden="true">
+      <path d={pathD} fill="none" stroke="currentColor" strokeWidth={strokeW} />
     </svg>
   );
 }
@@ -197,7 +273,26 @@ export function StudioApp({
   const [inspectorTab, setInspectorTab] = useState<'grid' | 'shape' | 'perspective' | 'ref'>('grid');
   const [lockupTab, setLockupTab] = useState<'text' | 'layout'>('text');
   const [inspectorOpen, setInspectorOpen] = useState(true);
-  const [selectedFamily, setSelectedFamily] = useState<GridFamilyId>(activeProject.grid.family);
+  const [selectedFamily, setSelectedFamily] = useState<GridFamilyId | 'all'>(activeProject.grid.family);
+  const [selectedSubSeries, setSelectedSubSeries] = useState<string>('all');
+  const [complexityFilter, setComplexityFilter] = useState<GridComplexityFilter>('all');
+  const [gridSortMode, setGridSortMode] = useState<GridSortMode>('series');
+  const [gridSearch, setGridSearch] = useState('');
+  const [favoritesOnly, setFavoritesOnly] = useState(false);
+  const [favoriteGridIds, setFavoriteGridIds] = useState<Set<string>>(() => {
+    if (typeof window === 'undefined') return new Set<string>();
+    try {
+      const raw = window.localStorage.getItem(FAVORITE_GRIDS_STORAGE_KEY);
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        if (Array.isArray(parsed)) return new Set(parsed.filter((x): x is string => typeof x === 'string'));
+      }
+    } catch {
+      // ignore
+    }
+    return new Set<string>();
+  });
+  const [gridGalleryOpen, setGridGalleryOpen] = useState(false);
 
   // Progressive disclosure popovers — zero permanent clutter on screen!
   const [familyMenuOpen, setFamilyMenuOpen] = useState(false);
@@ -238,11 +333,32 @@ export function StudioApp({
 
   useEffect(() => {
     setSelectedFamily(activeProject.grid.family);
+    setSelectedSubSeries('all');
     setUndoStack([]);
     setRedoStack([]);
     setSelectedLockupTarget(null);
     setEditingVariantId(null);
   }, [activeProject.id]);
+
+  useEffect(() => {
+    try {
+      window.localStorage.setItem(
+        FAVORITE_GRIDS_STORAGE_KEY,
+        JSON.stringify(Array.from(favoriteGridIds)),
+      );
+    } catch {
+      // ignore
+    }
+  }, [favoriteGridIds]);
+
+  const toggleFavoriteGrid = useCallback((presetId: string) => {
+    setFavoriteGridIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(presetId)) next.delete(presetId);
+      else next.add(presetId);
+      return next;
+    });
+  }, []);
 
   useEffect(() => {
     setFamilyMenuOpen(false);
@@ -387,6 +503,7 @@ export function StudioApp({
       setInspectorOpen(true);
     } else if (nextTool === 'livePaint') {
       setInspectorTab('shape');
+      setInspectorOpen(true);
     }
   }, []);
 
@@ -395,6 +512,7 @@ export function StudioApp({
       if (e.key === 'Escape') {
         setProjectsOpen(false);
         setExportOpen(false);
+        setGridGalleryOpen(false);
         setFamilyMenuOpen(false);
         setDrawMenuOpen(false);
         setPrefsOpen(false);
@@ -417,7 +535,11 @@ export function StudioApp({
       if (stage !== 'symbol') return;
       const k = e.key.toLowerCase();
       if (k === 'm') setTool('shapeBuilder');
-      else if (k === 'k') setTool('livePaint');
+      else if (k === 'k') {
+        setTool('livePaint');
+        setInspectorTab('shape');
+        setInspectorOpen(true);
+      }
       else if (k === 'e') setTool('eraser');
       else if (k === 'w') {
         setTool('perspective');
@@ -555,17 +677,19 @@ export function StudioApp({
     );
   };
 
-  const handleSelectPreset = (presetId: string) => {
-    arcadeSynth.playGridSwap();
-    const nextGrid = createGridConfig(presetId);
-    setSelectedFamily(nextGrid.family);
-    commitChange((prev) => ({
-      ...prev,
-      grid: nextGrid,
-      shapes: [],
-      showGrid: true,
-    }));
-  };
+  const handleSelectPreset = useCallback(
+    (presetId: string) => {
+      arcadeSynth.playGridSwap();
+      const nextGrid = createGridConfig(presetId);
+      commitChange((prev) => ({
+        ...prev,
+        grid: nextGrid,
+        shapes: [],
+        showGrid: true,
+      }));
+    },
+    [commitChange],
+  );
 
   const handleLoadCustomGrid = (custom: CustomGridPreset) => {
     arcadeSynth.playGridSwap();
@@ -575,18 +699,6 @@ export function StudioApp({
       grid: JSON.parse(JSON.stringify(custom.baseGrid)),
       primitives: JSON.parse(JSON.stringify(custom.primitives)),
       symmetry: custom.symmetry,
-      shapes: [],
-      showGrid: true,
-    }));
-  };
-
-  const handleSurprise = () => {
-    arcadeSynth.playSurprise();
-    const surprise = generateSurpriseGrid(activeProject.grid.presetId);
-    setSelectedFamily(surprise.family);
-    commitChange((prev) => ({
-      ...prev,
-      grid: surprise,
       shapes: [],
       showGrid: true,
     }));
@@ -1039,10 +1151,94 @@ export function StudioApp({
     [selectFontEntry],
   );
 
-  const familyPresets = useMemo(
-    () => getPresetsByFamily(selectedFamily),
+  const familyCounts = useMemo(() => {
+    const counts: Record<string, number> = { all: GRID_PRESETS.length };
+    for (const fam of GRID_FAMILIES) counts[fam] = 0;
+    for (const p of GRID_PRESETS) counts[p.family] = (counts[p.family] ?? 0) + 1;
+    return counts;
+  }, []);
+
+  const subSeriesOptions = useMemo(
+    () => (selectedFamily === 'all' ? [] : getSubSeriesForFamily(selectedFamily)),
     [selectedFamily],
   );
+
+  const filteredGridPresets = useMemo(() => {
+    const q = normalizeSearchToken(gridSearch);
+    const tokens = q ? q.split(/\s+/).filter(Boolean) : [];
+    const base = GRID_PRESETS.filter((preset) => {
+      if (favoritesOnly && !favoriteGridIds.has(preset.id)) return false;
+      if (!favoritesOnly && selectedFamily !== 'all' && preset.family !== selectedFamily) return false;
+      if (!favoritesOnly && selectedFamily !== 'all' && selectedSubSeries !== 'all' && preset.subSeries !== selectedSubSeries) {
+        return false;
+      }
+      if (complexityFilter === 'parametric') {
+        if (!preset.isParametric) return false;
+      } else if (complexityFilter !== 'all' && preset.complexity !== complexityFilter) {
+        return false;
+      }
+      if (tokens.length > 0) {
+        const hay = normalizeSearchToken(
+          `${preset.nameFr} ${preset.nameEn} ${preset.tags} ${t.families[preset.family].label} ${preset.id}`,
+        );
+        if (!tokens.every((tok) => hay.includes(tok))) return false;
+      }
+      return true;
+    });
+
+    if (gridSortMode === 'simpleFirst') {
+      return [...base].sort((a, b) => a.curveCount - b.curveCount);
+    }
+    if (gridSortMode === 'denseFirst') {
+      return [...base].sort((a, b) => b.curveCount - a.curveCount);
+    }
+    if (gridSortMode === 'parametricFirst') {
+      return [...base].sort((a, b) => Number(b.isParametric) - Number(a.isParametric) || a.curveCount - b.curveCount);
+    }
+    return base;
+  }, [
+    complexityFilter,
+    favoriteGridIds,
+    favoritesOnly,
+    gridSearch,
+    gridSortMode,
+    selectedFamily,
+    selectedSubSeries,
+    t.families,
+  ]);
+
+  const handleStepGrid = useCallback(
+    (delta: -1 | 1) => {
+      const pool = filteredGridPresets.length > 0 ? filteredGridPresets : GRID_PRESETS;
+      if (pool.length === 0) return;
+      const curIdx = pool.findIndex((p) => p.id === activeProject.grid.presetId);
+      const nextIdx =
+        curIdx === -1
+          ? delta > 0
+            ? 0
+            : pool.length - 1
+          : (curIdx + delta + pool.length) % pool.length;
+      const chosen = pool[nextIdx];
+      if (chosen) handleSelectPreset(chosen.id);
+    },
+    [activeProject.grid.presetId, filteredGridPresets, handleSelectPreset],
+  );
+
+  const handleSurpriseFiltered = useCallback(() => {
+    arcadeSynth.playSurprise();
+    const pool = filteredGridPresets.length > 1 ? filteredGridPresets : GRID_PRESETS;
+    const surprise = generateSurpriseGrid(activeProject.grid.presetId, pool);
+    if (selectedFamily !== 'all' && surprise.family !== selectedFamily) {
+      setSelectedFamily(surprise.family);
+      setSelectedSubSeries('all');
+    }
+    commitChange((prev) => ({
+      ...prev,
+      grid: surprise,
+      shapes: [],
+      showGrid: true,
+    }));
+  }, [activeProject.grid.presetId, commitChange, filteredGridPresets, selectedFamily]);
 
   const drawSubTools: Array<{
     id: StudioTool;
@@ -1796,7 +1992,56 @@ export function StudioApp({
                 {/* ================= TAB 1: GRIDS ================= */}
                 {inspectorTab === 'grid' && (
                   <>
-                    {/* Single calm row: Family Dropdown Pill + Create Grid (+) + Surprise */}
+                    {/* Search + Full Gallery trigger */}
+                    <div className="flex items-center gap-1.5">
+                      <div className="relative flex-1 min-w-0">
+                        <MagnifyingGlass
+                          size={13}
+                          className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-[var(--ink-muted)]"
+                        />
+                        <input
+                          type="text"
+                          value={gridSearch}
+                          onChange={(e) => setGridSearch(e.target.value)}
+                          placeholder={
+                            language === 'fr'
+                              ? `Rechercher (${GRID_PRESETS.length} grilles)…`
+                              : `Search (${GRID_PRESETS.length} grids)…`
+                          }
+                          aria-label={language === 'fr' ? 'Rechercher une grille' : 'Search grids'}
+                          className="w-full h-8 pl-8 pr-7 rounded-full bg-[var(--surface-subtle)] text-[12px] text-[var(--ink)] placeholder:text-[var(--ink-subtle)] outline-none focus:ring-2 focus:ring-[var(--ink)]/12"
+                        />
+                        {gridSearch && (
+                          <button
+                            type="button"
+                            onClick={() => setGridSearch('')}
+                            aria-label={language === 'fr' ? 'Effacer' : 'Clear'}
+                            className="absolute right-2 top-1/2 -translate-y-1/2 text-[var(--ink-muted)] hover:text-[var(--ink)] cursor-pointer"
+                          >
+                            <X size={12} />
+                          </button>
+                        )}
+                      </div>
+
+                      <Tooltip
+                        label={language === 'fr' ? 'Galerie complète des grilles' : 'Open full grid gallery'}
+                        placement="top"
+                      >
+                        <button
+                          type="button"
+                          onClick={() => {
+                            arcadeSynth.playClick();
+                            setGridGalleryOpen(true);
+                          }}
+                          aria-label={language === 'fr' ? 'Galerie complète des grilles' : 'Open full grid gallery'}
+                          className="btn-soft w-8 h-8 rounded-full bg-[var(--surface-subtle)] hover:bg-[var(--ink)] hover:text-[var(--surface)] text-[var(--ink)] flex items-center justify-center shrink-0 cursor-pointer"
+                        >
+                          <SquaresFour size={15} weight="regular" />
+                        </button>
+                      </Tooltip>
+                    </div>
+
+                    {/* Family Dropdown Pill + Favorites + Create Grid (+) */}
                     <div className="relative flex items-center gap-1.5">
                       <button
                         type="button"
@@ -1804,59 +2049,108 @@ export function StudioApp({
                           arcadeSynth.playClick();
                           setFamilyMenuOpen((o) => !o);
                         }}
-                        className="btn-soft flex-1 min-w-0 h-9 px-3.5 rounded-full bg-[var(--surface-subtle)] hover:bg-[var(--surface-hover)] text-[12.5px] font-medium text-[var(--ink)] flex items-center justify-between gap-2 cursor-pointer"
+                        className="btn-soft flex-1 min-w-0 h-8.5 px-3 rounded-full bg-[var(--surface-subtle)] hover:bg-[var(--surface-hover)] text-[12px] font-medium text-[var(--ink)] flex items-center justify-between gap-2 cursor-pointer"
                       >
-                        <span className="truncate">{t.families[selectedFamily].short}</span>
-                        <CaretDown
-                          size={13}
-                          weight="regular"
-                          className={`text-[var(--ink-muted)] shrink-0 transition-transform ${familyMenuOpen ? 'rotate-180' : ''}`}
-                        />
+                        <span className="truncate">
+                          {favoritesOnly
+                            ? language === 'fr'
+                              ? 'Favoris'
+                              : 'Favorites'
+                            : selectedFamily === 'all'
+                              ? language === 'fr'
+                                ? 'Toutes les grilles'
+                                : 'All grids'
+                              : t.families[selectedFamily].short}
+                        </span>
+                        <span className="flex items-center gap-1 shrink-0">
+                          <span className="num-tabular text-[11px] text-[var(--ink-muted)] font-normal">
+                            {filteredGridPresets.length}
+                          </span>
+                          <CaretDown
+                            size={12}
+                            weight="regular"
+                            className={`text-[var(--ink-muted)] transition-transform ${familyMenuOpen ? 'rotate-180' : ''}`}
+                          />
+                        </span>
                       </button>
+
+                      <Tooltip
+                        label={language === 'fr' ? 'Grilles favorites' : 'Favorite grids'}
+                        placement="top"
+                      >
+                        <button
+                          type="button"
+                          onClick={() => {
+                            arcadeSynth.playClick();
+                            setFavoritesOnly((v) => !v);
+                            setFamilyMenuOpen(false);
+                          }}
+                          aria-label={language === 'fr' ? 'Grilles favorites' : 'Favorite grids'}
+                          className={`btn-soft w-8.5 h-8.5 rounded-full flex items-center justify-center shrink-0 cursor-pointer ${
+                            favoritesOnly
+                              ? 'bg-[var(--accent)] text-white'
+                              : 'bg-[var(--surface-subtle)] text-[var(--ink-muted)] hover:text-[var(--ink)] hover:bg-[var(--surface-hover)]'
+                          }`}
+                        >
+                          <Star size={14} weight={favoritesOnly ? 'fill' : 'regular'} />
+                        </button>
+                      </Tooltip>
 
                       <Tooltip label={t.studio.createGridBtn} shortcut="N" placement="top">
                         <button
                           type="button"
                           onClick={handleStartCustomGrid}
                           aria-label={t.studio.createGridBtn}
-                          className="btn-soft w-9 h-9 rounded-full bg-[var(--surface-subtle)] hover:bg-[var(--ink)] hover:text-[var(--surface)] text-[var(--ink)] flex items-center justify-center shrink-0 cursor-pointer"
+                          className="btn-soft w-8.5 h-8.5 rounded-full bg-[var(--surface-subtle)] hover:bg-[var(--ink)] hover:text-[var(--surface)] text-[var(--ink)] flex items-center justify-center shrink-0 cursor-pointer"
                         >
-                          <Plus size={15} weight="regular" />
+                          <Plus size={14} weight="regular" />
                         </button>
                       </Tooltip>
 
-                      <Tooltip label={t.studio.surpriseBtn} placement="top">
-                        <button
-                          type="button"
-                          onClick={handleSurprise}
-                          aria-label={t.studio.surpriseBtn}
-                          className="btn-soft w-9 h-9 rounded-full bg-[var(--surface-subtle)] hover:bg-[var(--accent)] hover:text-white text-[var(--ink-muted)] flex items-center justify-center shrink-0 cursor-pointer"
-                        >
-                          <Shuffle size={15} weight="regular" />
-                        </button>
-                      </Tooltip>
-
-                      {/* Clean floating family list popover (replaces 4 rows of visual clutter!) */}
+                      {/* Clean floating family list popover with counts */}
                       {familyMenuOpen && (
-                        <div className="absolute left-0 right-0 top-11 z-40 rounded-[20px] surface-float p-1.5 grid grid-cols-2 gap-1">
+                        <div className="absolute left-0 right-0 top-10 z-40 rounded-[20px] surface-float p-1.5 grid grid-cols-2 gap-1">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              arcadeSynth.playClick();
+                              setFavoritesOnly(false);
+                              setSelectedFamily('all');
+                              setSelectedSubSeries('all');
+                              setFamilyMenuOpen(false);
+                            }}
+                            className={`btn-soft col-span-2 h-8 px-2.5 rounded-[12px] text-[12px] font-medium flex items-center justify-between cursor-pointer ${
+                              !favoritesOnly && selectedFamily === 'all'
+                                ? 'bg-[var(--ink)] text-[var(--surface)]'
+                                : 'text-[var(--ink)] hover:bg-[var(--surface-subtle)]'
+                            }`}
+                          >
+                            <span>{language === 'fr' ? 'Toutes les grilles' : 'All grids'}</span>
+                            <span className="num-tabular text-[11px] opacity-65">{familyCounts.all}</span>
+                          </button>
                           {GRID_FAMILIES.map((fam) => {
-                            const active = selectedFamily === fam;
+                            const active = !favoritesOnly && selectedFamily === fam;
                             return (
                               <button
                                 key={fam}
                                 type="button"
                                 onClick={() => {
                                   arcadeSynth.playClick();
+                                  setFavoritesOnly(false);
                                   setSelectedFamily(fam);
+                                  setSelectedSubSeries('all');
                                   setFamilyMenuOpen(false);
                                 }}
-                                className={`btn-soft h-8 px-2.5 rounded-[12px] text-[12px] font-medium text-left truncate cursor-pointer ${
+                                className={`btn-soft h-8 px-2.5 rounded-[12px] text-[11.5px] font-medium flex items-center justify-between gap-1 cursor-pointer ${
                                   active
                                     ? 'bg-[var(--ink)] text-[var(--surface)]'
                                     : 'text-[var(--ink)] hover:bg-[var(--surface-subtle)]'
                                 }`}
                               >
-                                {t.families[fam].short}
+                                <span className="truncate">{t.families[fam].short}</span>
+                                <span className="num-tabular text-[10.5px] opacity-60 shrink-0">
+                                  {familyCounts[fam] ?? 0}
+                                </span>
                               </button>
                             );
                           })}
@@ -1864,31 +2158,225 @@ export function StudioApp({
                       )}
                     </div>
 
-                    {/* Soft rounded borderless preset thumbnails */}
-                    <div className="grid grid-cols-2 gap-2">
-                      {familyPresets.map((preset) => {
-                        const isActive = activeProject.grid.presetId === preset.id;
-                        return (
+                    {/* Fast experimentation bar: Prev / Surprise / Next + Sort */}
+                    <div className="flex items-center justify-between gap-1.5">
+                      <div className="flex items-center gap-0.5 p-0.5 rounded-full bg-[var(--surface-subtle)]">
+                        <Tooltip
+                          label={language === 'fr' ? 'Grille précédente' : 'Previous grid'}
+                          placement="top"
+                        >
                           <button
-                            key={preset.id}
                             type="button"
-                            onClick={() => handleSelectPreset(preset.id)}
-                            className={`btn-soft p-2.5 rounded-[18px] text-left flex flex-col items-center gap-1.5 cursor-pointer ${
-                              isActive
+                            onClick={() => handleStepGrid(-1)}
+                            aria-label={language === 'fr' ? 'Grille précédente' : 'Previous grid'}
+                            className="btn-soft w-7 h-7 rounded-full text-[var(--ink-muted)] hover:text-[var(--ink)] hover:bg-[var(--surface)] flex items-center justify-center cursor-pointer"
+                          >
+                            <CaretLeft size={13} weight="bold" />
+                          </button>
+                        </Tooltip>
+                        <Tooltip label={t.studio.surpriseBtn} placement="top">
+                          <button
+                            type="button"
+                            onClick={handleSurpriseFiltered}
+                            aria-label={t.studio.surpriseBtn}
+                            className="btn-soft w-7 h-7 rounded-full text-[var(--ink-muted)] hover:text-white hover:bg-[var(--accent)] flex items-center justify-center cursor-pointer"
+                          >
+                            <Shuffle size={13} weight="regular" />
+                          </button>
+                        </Tooltip>
+                        <Tooltip
+                          label={language === 'fr' ? 'Grille suivante' : 'Next grid'}
+                          placement="top"
+                        >
+                          <button
+                            type="button"
+                            onClick={() => handleStepGrid(1)}
+                            aria-label={language === 'fr' ? 'Grille suivante' : 'Next grid'}
+                            className="btn-soft w-7 h-7 rounded-full text-[var(--ink-muted)] hover:text-[var(--ink)] hover:bg-[var(--surface)] flex items-center justify-center cursor-pointer"
+                          >
+                            <CaretRight size={13} weight="bold" />
+                          </button>
+                        </Tooltip>
+                      </div>
+
+                      <select
+                        value={gridSortMode}
+                        onChange={(e) => setGridSortMode(e.target.value as GridSortMode)}
+                        aria-label={language === 'fr' ? 'Trier les grilles' : 'Sort grids'}
+                        className="flex-1 min-w-0 h-8 px-2.5 rounded-full bg-[var(--surface-subtle)] text-[11px] font-medium text-[var(--ink)] outline-none cursor-pointer"
+                      >
+                        <option value="series">
+                          {language === 'fr' ? 'Tri : Par série' : 'Sort: By series'}
+                        </option>
+                        <option value="simpleFirst">
+                          {language === 'fr' ? 'Simple → Dense' : 'Simple → Dense'}
+                        </option>
+                        <option value="denseFirst">
+                          {language === 'fr' ? 'Dense → Simple' : 'Dense → Simple'}
+                        </option>
+                        <option value="parametricFirst">
+                          {language === 'fr' ? 'Modulables d’abord' : 'Parametric first'}
+                        </option>
+                      </select>
+                    </div>
+
+                    {/* Sub-series pills (when family has sub-series) or complexity chips */}
+                    {!favoritesOnly && subSeriesOptions.length > 1 ? (
+                      <div className="flex items-center gap-1 overflow-x-auto pb-0.5 -mx-0.5 px-0.5">
+                        <button
+                          type="button"
+                          onClick={() => setSelectedSubSeries('all')}
+                          className={`h-6.5 px-2.5 rounded-full text-[11px] font-medium shrink-0 cursor-pointer transition-colors ${
+                            selectedSubSeries === 'all'
+                              ? 'bg-[var(--ink)] text-[var(--surface)]'
+                              : 'bg-[var(--surface-subtle)] text-[var(--ink-muted)] hover:text-[var(--ink)]'
+                          }`}
+                        >
+                          {language === 'fr' ? 'Tout' : 'All'}
+                        </button>
+                        {subSeriesOptions.map((sub) => (
+                          <button
+                            key={sub.id}
+                            type="button"
+                            onClick={() => {
+                              arcadeSynth.playClick();
+                              setSelectedSubSeries(sub.id);
+                            }}
+                            className={`h-6.5 px-2.5 rounded-full text-[11px] font-medium shrink-0 cursor-pointer transition-colors ${
+                              selectedSubSeries === sub.id
                                 ? 'bg-[var(--ink)] text-[var(--surface)]'
-                                : 'bg-[var(--surface-subtle)] text-[var(--ink)] hover:bg-[var(--surface-hover)]'
+                                : 'bg-[var(--surface-subtle)] text-[var(--ink-muted)] hover:text-[var(--ink)]'
                             }`}
                           >
-                            <div className={isActive ? 'text-[var(--surface)]' : 'text-[var(--ink)]/75'}>
-                              <MiniPresetIcon presetId={preset.id} />
-                            </div>
-                            <span className="text-[11px] font-medium text-center leading-[1.25] line-clamp-2 w-full">
-                              {language === 'fr' ? preset.nameFr : preset.nameEn}
-                            </span>
+                            {language === 'fr' ? sub.labelFr : sub.labelEn}
                           </button>
-                        );
-                      })}
-                    </div>
+                        ))}
+                      </div>
+                    ) : (
+                      <div className="flex items-center gap-1 overflow-x-auto pb-0.5 -mx-0.5 px-0.5">
+                        {(
+                          [
+                            { id: 'all', fr: 'Tout', en: 'All' },
+                            { id: 'simple', fr: 'Simple', en: 'Simple' },
+                            { id: 'medium', fr: 'Moyen', en: 'Medium' },
+                            { id: 'dense', fr: 'Dense', en: 'Dense' },
+                            { id: 'parametric', fr: 'Modulables', en: 'Parametric' },
+                          ] as const
+                        ).map((lvl) => (
+                          <button
+                            key={lvl.id}
+                            type="button"
+                            onClick={() => {
+                              arcadeSynth.playClick();
+                              setComplexityFilter(lvl.id);
+                            }}
+                            className={`h-6.5 px-2.5 rounded-full text-[11px] font-medium shrink-0 cursor-pointer transition-colors ${
+                              complexityFilter === lvl.id
+                                ? 'bg-[var(--ink)] text-[var(--surface)]'
+                                : 'bg-[var(--surface-subtle)] text-[var(--ink-muted)] hover:text-[var(--ink)]'
+                            }`}
+                          >
+                            {language === 'fr' ? lvl.fr : lvl.en}
+                          </button>
+                        ))}
+                      </div>
+                    )}
+
+                    {/* Soft rounded borderless preset thumbnails (full vector preview + favorite star) */}
+                    {filteredGridPresets.length === 0 ? (
+                      <div className="rounded-[18px] bg-[var(--surface-subtle)] p-4 text-center space-y-2.5">
+                        <p className="text-[11.5px] text-[var(--ink-muted)] leading-relaxed">
+                          {favoritesOnly
+                            ? language === 'fr'
+                              ? 'Aucune grille épinglée en favori.'
+                              : 'No favorite grids pinned yet.'
+                            : language === 'fr'
+                              ? 'Aucune grille pour ce filtre.'
+                              : 'No matching grids.'}
+                        </p>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setGridSearch('');
+                            setSelectedFamily('all');
+                            setSelectedSubSeries('all');
+                            setComplexityFilter('all');
+                            setFavoritesOnly(false);
+                          }}
+                          className="btn-soft h-7 px-3 rounded-full bg-[var(--ink)] text-[var(--surface)] text-[11px] font-medium cursor-pointer"
+                        >
+                          {language === 'fr' ? 'Tout afficher' : 'Show all'}
+                        </button>
+                      </div>
+                    ) : (
+                      <div className="grid grid-cols-2 gap-2">
+                        {filteredGridPresets.map((preset) => {
+                          const isActive = activeProject.grid.presetId === preset.id;
+                          const isFav = favoriteGridIds.has(preset.id);
+                          return (
+                            <div
+                              key={preset.id}
+                              className={`group relative rounded-[18px] transition-colors ${
+                                isActive
+                                  ? 'bg-[var(--ink)] text-[var(--surface)]'
+                                  : 'bg-[var(--surface-subtle)] text-[var(--ink)] hover:bg-[var(--surface-hover)]'
+                              }`}
+                            >
+                              <button
+                                type="button"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  arcadeSynth.playClick();
+                                  toggleFavoriteGrid(preset.id);
+                                }}
+                                aria-label={
+                                  isFav
+                                    ? language === 'fr'
+                                      ? 'Retirer des favoris'
+                                      : 'Remove favorite'
+                                    : language === 'fr'
+                                      ? 'Ajouter aux favoris'
+                                      : 'Add favorite'
+                                }
+                                className={`absolute top-1.5 right-1.5 w-5 h-5 rounded-full flex items-center justify-center transition-opacity cursor-pointer z-10 ${
+                                  isFav
+                                    ? 'opacity-100 text-[var(--accent)]'
+                                    : isActive
+                                      ? 'opacity-0 group-hover:opacity-80 text-[var(--surface)]/70 hover:text-[var(--surface)]'
+                                      : 'opacity-0 group-hover:opacity-100 text-[var(--ink-muted)] hover:text-[var(--ink)]'
+                                }`}
+                              >
+                                <Star size={11} weight={isFav ? 'fill' : 'regular'} />
+                              </button>
+
+                              {preset.isParametric && (
+                                <span
+                                  title={language === 'fr' ? 'Grille modulable' : 'Parametric grid'}
+                                  className={`pointer-events-none absolute top-1.5 left-1.5 w-4 h-4 flex items-center justify-center ${
+                                    isActive ? 'text-[var(--surface)]/60' : 'text-[var(--ink-muted)]/70'
+                                  }`}
+                                >
+                                  <SlidersHorizontal size={10} />
+                                </span>
+                              )}
+
+                              <button
+                                type="button"
+                                onClick={() => handleSelectPreset(preset.id)}
+                                className="btn-soft w-full p-2.5 pt-3 rounded-[18px] text-left flex flex-col items-center gap-1.5 cursor-pointer"
+                              >
+                                <div className={isActive ? 'text-[var(--surface)]' : 'text-[var(--ink)]/80'}>
+                                  <MiniPresetIcon presetId={preset.id} curveCount={preset.curveCount} />
+                                </div>
+                                <span className="text-[10.5px] font-medium text-center leading-[1.2] line-clamp-2 w-full">
+                                  {language === 'fr' ? preset.nameFr : preset.nameEn}
+                                </span>
+                              </button>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    )}
 
                     {/* Custom Grid Builder (only visible when in 'Sur mesure' family) */}
                     {selectedFamily === 'free' && (
@@ -2085,15 +2573,12 @@ export function StudioApp({
                             </Tooltip>
                           );
                         })}
-                        <Tooltip label={language === 'fr' ? 'Couleur libre' : 'Custom color'} placement="top">
-                          <input
-                            type="color"
-                            value={activeProject.activeColor}
-                            onChange={(e) => commitChange((p) => ({ ...p, activeColor: e.target.value }), false)}
-                            aria-label={language === 'fr' ? 'Couleur libre' : 'Custom color'}
-                            className="calm-color w-6 h-6 cursor-pointer ring-1 ring-inset ring-black/10 dark:ring-white/20"
-                          />
-                        </Tooltip>
+                        <CustomColorSwatch
+                          value={activeProject.activeColor}
+                          presets={SWATCH_COLORS}
+                          label={language === 'fr' ? 'Couleur libre' : 'Custom color'}
+                          onChange={(hex) => commitChange((p) => ({ ...p, activeColor: hex }), false)}
+                        />
                       </div>
                     </div>
 
@@ -3163,15 +3648,12 @@ export function StudioApp({
                             </Tooltip>
                           );
                         })}
-                        <Tooltip label={language === 'fr' ? 'Fond libre' : 'Custom background'} placement="top">
-                          <input
-                            type="color"
-                            value={activeProject.lockup.backgroundColor}
-                            onChange={(e) => handleUpdateLockup({ backgroundColor: e.target.value })}
-                            aria-label={language === 'fr' ? 'Fond libre' : 'Custom background'}
-                            className="calm-color w-6 h-6 cursor-pointer shadow-[inset_0_0_0_1px_rgba(0,0,0,0.1)]"
-                          />
-                        </Tooltip>
+                        <CustomColorSwatch
+                          value={activeProject.lockup.backgroundColor}
+                          presets={LOCKUP_BG_PRESETS}
+                          label={language === 'fr' ? 'Fond libre' : 'Custom background'}
+                          onChange={(hex) => handleUpdateLockup({ backgroundColor: hex })}
+                        />
                       </div>
                     </div>
 
@@ -3239,6 +3721,30 @@ export function StudioApp({
           setExportOpen(false);
           setExportInitialTarget(null);
         }}
+      />
+
+      <GridGalleryModal
+        open={gridGalleryOpen}
+        language={language}
+        activePresetId={activeProject.grid.presetId}
+        selectedFamily={selectedFamily}
+        selectedSubSeries={selectedSubSeries}
+        complexityFilter={complexityFilter}
+        sortMode={gridSortMode}
+        searchQuery={gridSearch}
+        favoritesOnly={favoritesOnly}
+        favoriteIds={favoriteGridIds}
+        filteredPresets={filteredGridPresets}
+        onFamilyChange={setSelectedFamily}
+        onSubSeriesChange={setSelectedSubSeries}
+        onComplexityChange={setComplexityFilter}
+        onSortChange={setGridSortMode}
+        onSearchChange={setGridSearch}
+        onToggleFavoritesOnly={() => setFavoritesOnly((v) => !v)}
+        onToggleFavorite={toggleFavoriteGrid}
+        onSelectPreset={handleSelectPreset}
+        onSurprise={handleSurpriseFiltered}
+        onClose={() => setGridGalleryOpen(false)}
       />
     </div>
   );

@@ -216,7 +216,7 @@ export function loadSavedProjects(): ProjectDocument[] {
   }
   return [
     createProjectDocument('Carré 4×4', 'sq-pure-4', false),
-    createProjectDocument('Blason Facettes', 'shield-angular-chevron', false),
+    createProjectDocument('Blason Facettes', 'pack-shield-01', false),
   ];
 }
 

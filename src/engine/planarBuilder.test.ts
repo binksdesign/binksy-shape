@@ -15,14 +15,15 @@ import {
 } from './planarBuilder';
 
 describe('BINKSY SHAPE - Grids & Planar Shape Builder Engine', () => {
-  it('generates valid planar regions across all 50 presets from all 11 families', () => {
-    expect(GRID_PRESETS.length).toBeGreaterThanOrEqual(48);
+  it('generates valid planar regions across all 146 presets (131 pack grids + 15 essentials) from all 10 families', () => {
+    expect(GRID_PRESETS.length).toBe(146);
     const families = new Set(GRID_PRESETS.map((p) => p.family));
-    expect(families.size).toBe(11);
+    expect(families.size).toBe(10);
     expect(families.has('emblem')).toBe(true);
     expect(families.has('pin')).toBe(true);
     expect(families.has('diamond')).toBe(true);
     expect(families.has('star')).toBe(true);
+    expect(GRID_PRESETS.filter((p) => p.id.startsWith('pack-')).length).toBe(131);
 
     for (const preset of GRID_PRESETS) {
       const cfg = createGridConfig(preset.id);
@@ -131,12 +132,13 @@ describe('BINKSY SHAPE - Grids & Planar Shape Builder Engine', () => {
     expect(rounded).not.toContain('NaN');
   });
 
-  it('supports new emblem shield styles (chevron, tri-circle, orbits, ogive)', () => {
+  it('supports emblem shield pack styles (faceted, tri-circle, orbits) and legacy aliases', () => {
     for (const id of [
+      'pack-shield-01',
+      'pack-shield-05',
+      'pack-shield-13',
       'shield-angular-chevron',
       'shield-tri-circle',
-      'shield-orbit-wings',
-      'emblem-shield-ogive',
     ]) {
       const cfg = createGridConfig(id);
       const graph = buildPlanarGraph(generateGridCurves(cfg));
