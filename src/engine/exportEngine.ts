@@ -58,6 +58,9 @@ export interface ComputedLockupLayout {
   effectiveBaselineLetterSpacing: number;
   effectiveBaselineCapHeight: number;
   effectiveTextWidth: number;
+  nameWidth: number;
+  baselineWidth: number;
+  visualGap: number;
   textAnchorX: number;
   nameY: number;
   nameLines: string[];
@@ -501,6 +504,18 @@ export function computeLockupLayout(
     maxY = Math.max(maxY, bBottom);
   }
 
+  // Signed distance to the nearest text edge after manual positioning.
+  const distances: number[] = [];
+  function measureGap(x: number, top: number, width: number, bottom: number) {
+    const left = x - (align === 'start' ? 0 : align === 'end' ? width : width / 2);
+    distances.push(lockup.placement === 'right' ? left - finalSymbolX - symbolWidth
+      : lockup.placement === 'left' ? finalSymbolX - left - width
+      : lockup.placement === 'bottom' ? top - finalSymbolY - symbolHeight : finalSymbolY - bottom);
+  }
+  if (hasName) measureGap(finalTextX, finalNameY - effectiveNameCapHeight, effectiveNameWidth, lastNameLineY);
+  if (hasBaseline) measureGap(baselineX, baselineY - effectiveBaselineCapHeight, effectiveBaseWidth,
+    baselineY + (baselineLines.length - 1) * baselineLineHeight);
+  const visualGap = distances.length ? Math.min(...distances) : effectiveGap;
   const refTextWidthForRatio = hasName ? effectiveNameWidth : effectiveTextWidth;
   const refCapForRatio = hasName ? effectiveNameCapHeight : effectiveBaselineCapHeight;
 
@@ -531,10 +546,11 @@ export function computeLockupLayout(
     baselineLineHeight: roundN(baselineLineHeight),
     svgTextAnchor,
     align,
+    visualGap, nameWidth: effectiveNameWidth, baselineWidth: effectiveBaseWidth,
     measuredRatios: {
       iconToTextWidth: roundN(symbolWidth / Math.max(1, refTextWidthForRatio), 3),
       iconToCapHeight: roundN(symbolHeight / Math.max(1, refCapForRatio), 3),
-      gapToIconHeight: roundN(effectiveGap / Math.max(1, symbolHeight), 3),
+      gapToIconHeight: roundN(visualGap / Math.max(1, symbolHeight), 3),
     },
     lockupBounds: {
       x: roundN(minX),

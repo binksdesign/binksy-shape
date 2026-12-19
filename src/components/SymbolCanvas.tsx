@@ -590,8 +590,10 @@ export function SymbolCanvas({
 
   // Keep grid strokes and snap node dots crisp at high zoom levels (up to 800%)
   const zoomStrokeScale = 1 / Math.pow(Math.max(1, zoom), 0.55);
-  const gridStrokeWidth = roundN((project.portfolioMode ? 1.3 : 1.4) * zoomStrokeScale, 2);
-  const snapDotRadius = roundN((project.portfolioMode || isDrawTool ? 3.2 : 1.8) * zoomStrokeScale, 2);
+  // Thin dense construction lines at overview scale and reveal detail on zoom.
+  const gridClarity = Math.min(1, Math.max(0.68, Math.sqrt(100 * zoom / Math.max(1, graph.snapNodes.length))));
+  const gridStrokeWidth = roundN((project.portfolioMode ? 1.3 : 1.4 * gridClarity) * zoomStrokeScale, 2);
+  const snapDotRadius = roundN((project.portfolioMode || isDrawTool ? 3.2 : 1.8 * gridClarity) * zoomStrokeScale, 2);
   const snapDotStrokeWidth = roundN(1.2 * zoomStrokeScale, 2);
 
   return (
@@ -738,7 +740,7 @@ export function SymbolCanvas({
           {((project.showGrid && project.showSnapNodes) || project.portfolioMode || isDrawTool) &&
             tool !== 'perspective' && (
               <g pointerEvents="none">
-                {graph.snapNodes.slice(0, 180).map((n, idx) => (
+                {graph.snapNodes.map((n, idx) => (
                   <circle
                     key={idx}
                     cx={n.x}

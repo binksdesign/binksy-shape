@@ -1,3 +1,4 @@
+import { snapAxis } from '@/engine/compositions';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { Magnet, Minus, Plus } from '@phosphor-icons/react';
 import type { Language, LockupConfig, ProjectDocument } from '@/types/project';
@@ -36,7 +37,7 @@ interface SelectionBox {
   height: number;
 }
 
-const SNAP_THRESHOLD = 8;
+
 
 export function LockupCanvas({
   project,
@@ -101,7 +102,7 @@ export function LockupCanvas({
       if (target.isContentEditable) return true;
       if (target instanceof HTMLTextAreaElement || target instanceof HTMLSelectElement) return true;
       if (target instanceof HTMLInputElement) {
-        const nonTextTypes = new Set(['button', 'submit', 'reset', 'checkbox', 'radio', 'range', 'color', 'file']);
+        const nonTextTypes = new Set(['button', 'submit', 'reset', 'checkbox', 'radio', 'color', 'file']);
         return !nonTextTypes.has(target.type);
       }
       return false;
@@ -122,7 +123,7 @@ export function LockupCanvas({
         return;
       }
 
-      if (e.key === 'Escape' && selectedTargetRef.current !== null) {
+      if (e.key === 'Escape' && !isTextEditableTarget(e.target) && selectedTargetRef.current !== null) {
         onSelectTarget(null);
         return;
       }
@@ -336,11 +337,9 @@ export function LockupCanvas({
       return;
     }
     e.stopPropagation();
-    const rect = svgRef.current.getBoundingClientRect();
-    const scaleX = layout.frameW / Math.max(1, rect.width);
-    const scaleY = layout.frameH / Math.max(1, rect.height);
-    const pointerSvgX = (e.clientX - rect.left) * scaleX;
-    const pointerSvgY = (e.clientY - rect.top) * scaleY;
+    const matrix = svgRef.current.getScreenCTM();
+    if (!matrix) return;
+    const { x: pointerSvgX, y: pointerSvgY } = new DOMPoint(e.clientX, e.clientY).matrixTransform(matrix.inverse());
     const cx = layout.lockupBounds.x + layout.lockupBounds.width / 2;
     const cy = layout.lockupBounds.y + layout.lockupBounds.height / 2;
     const startDist = Math.max(24, Math.hypot(pointerSvgX - cx, pointerSvgY - cy));
@@ -400,11 +399,9 @@ export function LockupCanvas({
 
   const handlePointerMove = (e: React.PointerEvent<SVGSVGElement>) => {
     if (resizingLockup && svgRef.current) {
-      const rect = svgRef.current.getBoundingClientRect();
-      const scaleX = layout.frameW / Math.max(1, rect.width);
-      const scaleY = layout.frameH / Math.max(1, rect.height);
-      const pointerSvgX = (e.clientX - rect.left) * scaleX;
-      const pointerSvgY = (e.clientY - rect.top) * scaleY;
+      const matrix = svgRef.current.getScreenCTM();
+      if (!matrix) return;
+      const { x: pointerSvgX, y: pointerSvgY } = new DOMPoint(e.clientX, e.clientY).matrixTransform(matrix.inverse());
       const dist = Math.max(
         16,
         Math.hypot(
@@ -423,9 +420,11 @@ export function LockupCanvas({
     }
 
     if (!draggingTarget || !svgRef.current) return;
-    const rect = svgRef.current.getBoundingClientRect();
-    const scaleX = layout.frameW / Math.max(1, rect.width);
-    const scaleY = layout.frameH / Math.max(1, rect.height);
+    // The SVG viewport can include letterboxing. Use its rendered transform.
+    const matrix = svgRef.current.getScreenCTM();
+    if (!matrix) return;
+    const scaleX = 1 / matrix.a;
+    const scaleY = 1 / matrix.d;
     let nextX = Math.round(dragStartRef.current.origX + (e.clientX - dragStartRef.current.clientX) * scaleX);
     let nextY = Math.round(dragStartRef.current.origY + (e.clientY - dragStartRef.current.clientY) * scaleY);
 
@@ -434,27 +433,29 @@ export function LockupCanvas({
     const activeSnap = snapEnabled && !e.altKey;
 
     if (activeSnap) {
-      if (Math.abs(nextX) < SNAP_THRESHOLD) {
-        nextX = 0;
-        if (draggingTarget === 'symbol') {
-          guideX = layout.symbolX - (lockup.symbolOffsetX ?? 0) + layout.symbolWidth / 2;
-        } else if (draggingTarget === 'brand') {
-          guideX = layout.textAnchorX - lockup.textOffsetX;
-        } else {
-          guideX = layout.textAnchorX;
-        }
-      }
-      if (Math.abs(nextY) < SNAP_THRESHOLD) {
-        nextY = 0;
-        const lastNameLineY = layout.nameY + Math.max(0, layout.nameLines.length - 1) * layout.nameLineHeight;
-        if (draggingTarget === 'symbol') {
-          guideY = layout.symbolY - (lockup.symbolOffsetY ?? 0) + layout.symbolHeight / 2;
-        } else if (draggingTarget === 'brand') {
-          guideY = layout.symbolY + layout.symbolHeight / 2;
-        } else {
-          guideY = lastNameLineY + layout.effectiveBaselineGap + layout.effectiveBaselineCapHeight;
-        }
-      }
+      const anchor = layout.align === 'start' ? 0 : layout.align === 'end' ? 1 : 0.5;
+      const boxes = {
+        symbol: { x: layout.symbolX, y: layout.symbolY, w: layout.symbolWidth, h: layout.symbolHeight,
+          dx: lockup.symbolOffsetX ?? 0, dy: lockup.symbolOffsetY ?? 0 },
+        brand: { x: layout.textAnchorX - anchor * layout.nameWidth, y: layout.nameY - layout.effectiveNameCapHeight,
+          w: layout.nameWidth, h: layout.effectiveNameCapHeight + (layout.nameLines.length - 1) * layout.nameLineHeight,
+          dx: lockup.textOffsetX, dy: lockup.textOffsetY },
+        baseline: { x: layout.baselineX - anchor * layout.baselineWidth, y: layout.baselineY - layout.effectiveBaselineCapHeight,
+          w: layout.baselineWidth, h: layout.effectiveBaselineCapHeight + (layout.baselineLines.length - 1) * layout.baselineLineHeight,
+          dx: lockup.baselineOffsetX, dy: lockup.baselineOffsetY },
+      };
+      const box = boxes[draggingTarget];
+      // The tagline moves with the name, so it cannot be its snap target.
+      const refs = Object.entries(boxes).filter(([id, b]) =>
+        id !== draggingTarget && b.w > 0 && !(id === 'baseline' && draggingTarget === 'brand'));
+      const x = snapAxis(nextX, box.dx, box.x, box.w, layout.frameW,
+        refs.map(([, b]) => [b.x, b.x + b.w/2, b.x + b.w]), 5 * scaleX);
+      const y = snapAxis(nextY, box.dy, box.y, box.h, layout.frameH,
+        refs.map(([, b]) => [b.y, b.y + b.h/2, b.y + b.h]), 5 * scaleY);
+      nextX = x.offset;
+      nextY = y.offset;
+      guideX = x.guide;
+      guideY = y.guide;
     }
 
     setSnapGuideX(guideX);
@@ -476,6 +477,9 @@ export function LockupCanvas({
     setSnapGuideY(null);
   };
 
+  const bounds = layout.lockupBounds;
+  const outsideMargin = bounds.x < 40 || bounds.y < 40 ||
+    bounds.x + bounds.width > layout.frameW - 40 || bounds.y + bounds.height > layout.frameH - 40;
   const selectedLabel =
     selectedTarget === 'symbol'
       ? t.studio.lockup.selectedSymbol
@@ -538,6 +542,8 @@ export function LockupCanvas({
           {lockup.showRatioFrame && (
             <g pointerEvents="none" stroke="#EA581D" strokeOpacity="0.24" strokeWidth="1.4" fill="none">
               <rect
+                strokeOpacity={outsideMargin ? 0.9 : 0.24}
+                strokeWidth={outsideMargin ? 3 : 1.4}
                 x="40"
                 y="40"
                 width={layout.frameW - 80}
@@ -571,10 +577,10 @@ export function LockupCanvas({
                       x={
                         lockup.placement === 'right'
                           ? layout.symbolX + layout.symbolWidth
-                          : layout.symbolX - layout.effectiveGap
+                          : layout.symbolX - Math.max(0, layout.visualGap)
                       }
                       y={layout.symbolY}
-                      width={Math.max(0, layout.effectiveGap)}
+                      width={Math.max(0, layout.visualGap)}
                       height={layout.symbolHeight}
                       fill="#EA581D"
                       fillOpacity="0.06"
@@ -586,10 +592,10 @@ export function LockupCanvas({
                       y={
                         lockup.placement === 'bottom'
                           ? layout.symbolY + layout.symbolHeight
-                          : layout.symbolY - layout.effectiveGap
+                          : layout.symbolY - Math.max(0, layout.visualGap)
                       }
                       width={layout.symbolWidth}
-                      height={Math.max(0, layout.effectiveGap)}
+                      height={Math.max(0, layout.visualGap)}
                       fill="#EA581D"
                       fillOpacity="0.06"
                       stroke="none"
@@ -609,6 +615,7 @@ export function LockupCanvas({
               >
                 {t.studio.lockup.assemblyPresetFull[activeAssemblyPreset].toUpperCase()} · {lockup.ratioPreset} ·{' '}
                 W {layout.measuredRatios.iconToTextWidth.toFixed(2)} · H {layout.measuredRatios.iconToCapHeight.toFixed(2)}× ·{' '}
+                {outsideMargin && (language === 'fr' ? 'HORS MARGE · ' : 'OUTSIDE MARGIN · ')}
                 GAP {Math.round(layout.measuredRatios.gapToIconHeight * 100)}%
               </text>
             </g>
@@ -805,22 +812,35 @@ export function LockupCanvas({
             <span className="w-1.5 h-1.5 rounded-full bg-[var(--accent)]" />
             <span className="font-medium">{selectedLabel}</span>
             <span className="text-[var(--ink-muted)]">·</span>
-            <span className="text-[var(--ink-muted)]">{t.studio.lockup.arrowNudgeHint}</span>
+            <span className="hidden xl:inline text-[var(--ink-muted)]">{t.studio.lockup.arrowNudgeHint}</span>
             {layout.proportionalEnabled && (
               <>
                 <span className="text-[var(--ink-muted)]">·</span>
-                <span className="text-[var(--ink-muted)]">{t.studio.lockup.resizeCornerHint}</span>
+                <span className="hidden xl:inline text-[var(--ink-muted)]">{t.studio.lockup.resizeCornerHint}</span>
               </>
             )}
-            {(selectedOffsets.x !== 0 || selectedOffsets.y !== 0) && (
-              <>
-                <span className="text-[var(--ink-muted)]">·</span>
-                <span className="num-tabular text-[var(--ink-muted)]">
-                  {selectedOffsets.x >= 0 ? `+${selectedOffsets.x}` : selectedOffsets.x},{' '}
-                  {selectedOffsets.y >= 0 ? `+${selectedOffsets.y}` : selectedOffsets.y}
-                </span>
-              </>
-            )}
+            {(['x','y'] as const).map(axis => {
+              const key = (selectedTarget === 'symbol' ? 'symbol' : selectedTarget === 'brand' ? 'text' : 'baseline')
+                + 'Offset' + axis.toUpperCase();
+              return <label key={key} className="flex items-center gap-1">
+                {axis.toUpperCase()}
+                <input type="number" className="w-14 num-tabular bg-transparent" step={1}
+                  aria-label={selectedLabel + ' ' + axis.toUpperCase()}
+                  key={selectedOffsets[axis]} defaultValue={selectedOffsets[axis]}
+                  onKeyDown={e => {
+                    if (e.key === 'Enter') e.currentTarget.blur();
+                    if (e.key === 'Escape') {
+                      e.currentTarget.value = String(selectedOffsets[axis]);
+                      e.currentTarget.blur();
+                    }
+                  }}
+                  onBlur={e => {
+                    const value = e.currentTarget.valueAsNumber;
+                    if (Number.isFinite(value) && value !== selectedOffsets[axis]) onUpdateLockup({[key]: value});
+                    else e.currentTarget.value = String(selectedOffsets[axis]);
+                  }} />
+              </label>;
+            })}
           </div>
         ) : (
           <p className="mt-4 text-[12px] text-[var(--ink-muted)]/80 text-center">

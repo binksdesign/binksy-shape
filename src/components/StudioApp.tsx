@@ -1,3 +1,4 @@
+import { CompositionPicker } from './CompositionPicker';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowCounterClockwise,
@@ -294,7 +295,7 @@ export function StudioApp({
   const [selectedSubSeries, setSelectedSubSeries] = useState<string>('all');
   const [complexityFilter, setComplexityFilter] = useState<GridComplexityFilter>('all');
   const [gridSortMode, setGridSortMode] = useState<GridSortMode>('series');
-  const [gridSearch, setGridSearch] = useState('');
+  const [gridSearch, updateGridSearch] = useState('');
   const [favoritesOnly, setFavoritesOnly] = useState(false);
   const [favoriteGridIds, setFavoriteGridIds] = useState<Set<string>>(() => {
     if (typeof window === 'undefined') return new Set<string>();
@@ -460,6 +461,7 @@ export function StudioApp({
         setUndoStack((prev) => [...prev.slice(-39), activeProject]);
         setRedoStack([]);
       }
+      if (!recordHistory) setRedoStack(stack => stack.length ? [] : stack);
       const next = updater(activeProject);
       onUpdateProject({ ...next, updatedAt: new Date().toISOString() });
     },
@@ -701,6 +703,7 @@ export function StudioApp({
   const handleSelectPreset = useCallback(
     (presetId: string) => {
       arcadeSynth.playGridSwap();
+      if (presetId === activeProject.grid.presetId) return;
       const nextGrid = createGridConfig(presetId);
       commitChange((prev) => ({
         ...prev,
@@ -709,7 +712,7 @@ export function StudioApp({
         showGrid: true,
       }));
     },
-    [commitChange],
+    [commitChange, activeProject.grid.presetId],
   );
 
   const computeClampedSettingsTop = useCallback((rawY?: number) => {
@@ -846,7 +849,7 @@ export function StudioApp({
   };
 
   const handleUpdateLockup = useCallback(
-    (patch: Partial<LockupConfig>) => {
+    (patch: Partial<LockupConfig>, recordHistory = false) => {
       commitChange(
         (prev) => {
           const nextLockup: LockupConfig = { ...prev.lockup, ...patch };
@@ -880,16 +883,17 @@ export function StudioApp({
             lockupVariants: nextVariants,
           };
         },
-        false,
+        recordHistory,
       );
     },
     [commitChange, t.studio.lockup.assemblyPresets, t.studio.lockup.placements],
   );
 
-  const lockupSymbolBBox = useMemo(
-    () => (stage === 'lockup' ? buildSymbolGeometry(activeProject, graph, true).bbox : null),
-    [stage, activeProject, graph],
+  const lockupArt = useMemo(
+    () => (stage === 'lockup' ? buildSymbolGeometry(activeProject, graph, true) : null),
+    [stage, activeProject.shapes, activeProject.globalCornerRadius, activeProject.perspective, graph],
   );
+  const lockupSymbolBBox = lockupArt?.bbox ?? null;
   const lockupSymbolAspect =
     lockupSymbolBBox && lockupSymbolBBox.height > 0
       ? lockupSymbolBBox.width / lockupSymbolBBox.height
@@ -908,7 +912,7 @@ export function StudioApp({
   const handleApplyAssemblyPreset = useCallback(
     (presetId: LockupAssemblyPresetId, keepFrameRatio = false) => {
       arcadeSynth.playClick();
-      handleUpdateLockup(buildAssemblyPresetPatch(presetId, keepFrameRatio));
+      handleUpdateLockup(buildAssemblyPresetPatch(presetId, keepFrameRatio), true);
     },
     [handleUpdateLockup],
   );
@@ -1284,6 +1288,15 @@ export function StudioApp({
     [selectedFamily],
   );
 
+  const setGridSearch = (query: string) => {
+    // Start across families, then allow narrowing the results explicitly.
+    if (!gridSearch.trim() && query.trim() && !favoritesOnly) {
+      setSelectedFamily('all');
+      setSelectedSubSeries('all');
+    }
+    updateGridSearch(query);
+  };
+
   const filteredGridPresets = useMemo(() => {
     const q = normalizeSearchToken(gridSearch);
     const tokens = q ? q.split(/\s+/).filter(Boolean) : [];
@@ -1330,7 +1343,7 @@ export function StudioApp({
 
   const handleStepGrid = useCallback(
     (delta: -1 | 1) => {
-      const pool = filteredGridPresets.length > 0 ? filteredGridPresets : GRID_PRESETS;
+      const pool = filteredGridPresets;
       if (pool.length === 0) return;
       const curIdx = pool.findIndex((p) => p.id === activeProject.grid.presetId);
       const nextIdx =
@@ -1347,7 +1360,8 @@ export function StudioApp({
 
   const handleSurpriseFiltered = useCallback(() => {
     arcadeSynth.playSurprise();
-    const pool = filteredGridPresets.length > 1 ? filteredGridPresets : GRID_PRESETS;
+    const pool = filteredGridPresets;
+    if (!pool.some(p => p.id !== activeProject.grid.presetId)) return;
     const surprise = generateSurpriseGrid(activeProject.grid.presetId, pool);
     if (selectedFamily !== 'all' && surprise.family !== selectedFamily) {
       setSelectedFamily(surprise.family);
@@ -3651,6 +3665,8 @@ export function StudioApp({
                           );
                         })}
                       </div>
+                      {lockupArt && <CompositionPicker project={activeProject} art={lockupArt}
+                        fr={language === 'fr'} update={patch => handleUpdateLockup(patch, true)} />}
                     </div>
 
                     {/* 2. Adjustable Proportional Ratios */}
@@ -3854,6 +3870,8 @@ export function StudioApp({
                                 arcadeSynth.playClick();
                                 handleUpdateLockup({
                                   placement: pl,
+                                  assemblyPreset: pl === 'right' || pl === 'left' ? 'horizontal'
+                                    : activeAssemblyPreset === 'horizontal' ? 'stacked' : activeAssemblyPreset,
                                   symbolOffsetX: 0,
                                   symbolOffsetY: 0,
                                   textOffsetX: 0,

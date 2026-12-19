@@ -76,8 +76,8 @@ export const LOCKUP_ASSEMBLY_PRESET_ORDER: LockupAssemblyPresetId[] = [
 ];
 
 export const LOCKUP_RATIO_BOUNDS = {
-  iconToTextWidth: { min: 0.15, max: 1.1, step: 0.01 },
-  iconToCapHeight: { min: 0.8, max: 4.5, step: 0.05 },
+  iconToTextWidth: { min: 0.05, max: 1.5, step: 0.01 },
+  iconToCapHeight: { min: 0.5, max: 7.5, step: 0.05 },
   gapToIconHeight: { min: 0.05, max: 0.85, step: 0.01 },
   globalScale: { min: 0.4, max: 1.4, step: 0.02 },
 } as const;
