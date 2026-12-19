@@ -46,6 +46,7 @@ import type {
   GridParamKey,
   GridParams,
   Language,
+  LockupAssemblyPresetId,
   LockupConfig,
   LockupPlacement,
   LockupRatioPreset,
@@ -83,7 +84,22 @@ import {
   mergeFacesSeamless,
   paintFacesPerCell,
 } from '@/engine/planarBuilder';
-import { buildMiniatureSvg, LOCKUP_RATIO_PRESETS } from '@/engine/exportEngine';
+import {
+  buildMiniatureSvg,
+  buildSymbolGeometry,
+  computeLockupLayout,
+  LOCKUP_RATIO_PRESETS,
+} from '@/engine/exportEngine';
+import {
+  buildAdjustedRatiosPatch,
+  buildAssemblyPresetPatch,
+  inferAssemblyPresetFromLockup,
+  isLockupMatchingPresetDefaults,
+  LOCKUP_ASSEMBLY_PRESET_ORDER,
+  LOCKUP_ASSEMBLY_PRESETS,
+  LOCKUP_RATIO_BOUNDS,
+  resolveLockupRatios,
+} from '@/engine/lockupPresets';
 import {
   CURATED_GOOGLE_FONTS,
   detectInstalledSystemFonts,
@@ -272,7 +288,7 @@ export function StudioApp({
   const [stage, setStage] = useState<StudioStage>('symbol');
   const [tool, setTool] = useState<StudioTool>('shapeBuilder');
   const [inspectorTab, setInspectorTab] = useState<'grid' | 'shape' | 'perspective' | 'ref'>('grid');
-  const [lockupTab, setLockupTab] = useState<'text' | 'layout'>('text');
+  const [lockupTab, setLockupTab] = useState<'text' | 'layout'>('layout');
   const [inspectorOpen, setInspectorOpen] = useState(true);
   const [selectedFamily, setSelectedFamily] = useState<GridFamilyId | 'all'>(activeProject.grid.family);
   const [selectedSubSeries, setSelectedSubSeries] = useState<string>('all');
@@ -375,10 +391,11 @@ export function StudioApp({
     if (stage !== 'lockup') return;
     const existing = activeProject.lockupVariants ?? [];
     if (existing.length === 0) {
-      const placeLabel = t.studio.lockup.placements[activeProject.lockup.placement];
+      const presetId = inferAssemblyPresetFromLockup(activeProject.lockup);
+      const presetLabel = t.studio.lockup.assemblyPresets[presetId];
       const first: LockupVariant = {
         id: makeId('lvar'),
-        name: `V1 · ${placeLabel}`,
+        name: `V1 · ${presetLabel}`,
         createdAt: new Date().toISOString(),
         config: JSON.parse(JSON.stringify(activeProject.lockup)),
       };
@@ -398,7 +415,7 @@ export function StudioApp({
         updatedAt: new Date().toISOString(),
       });
     }
-  }, [stage, activeProject, onUpdateProject, t.studio.lockup.placements]);
+  }, [stage, activeProject, onUpdateProject, t.studio.lockup.assemblyPresets]);
 
   useEffect(() => {
     if (customGridSignal > 0) {
@@ -839,7 +856,12 @@ export function StudioApp({
               ? prev.lockupVariants.map((v) => {
                   if (v.id !== activeId) return v;
                   let nextName = v.name;
-                  if (patch.placement && patch.placement !== prev.lockup.placement) {
+                  if (patch.assemblyPreset && patch.assemblyPreset !== prev.lockup.assemblyPreset) {
+                    const autoMatch = /^V(\d+)\s*·\s*.+$/.exec(v.name);
+                    if (autoMatch) {
+                      nextName = `V${autoMatch[1]} · ${t.studio.lockup.assemblyPresets[patch.assemblyPreset]}`;
+                    }
+                  } else if (patch.placement && patch.placement !== prev.lockup.placement) {
                     const autoMatch = /^V(\d+)\s*·\s*.+$/.exec(v.name);
                     if (autoMatch) {
                       nextName = `V${autoMatch[1]} · ${t.studio.lockup.placements[nextLockup.placement]}`;
@@ -861,7 +883,47 @@ export function StudioApp({
         false,
       );
     },
-    [commitChange, t.studio.lockup.placements],
+    [commitChange, t.studio.lockup.assemblyPresets, t.studio.lockup.placements],
+  );
+
+  const lockupSymbolBBox = useMemo(
+    () => (stage === 'lockup' ? buildSymbolGeometry(activeProject, graph, true).bbox : null),
+    [stage, activeProject, graph],
+  );
+  const lockupSymbolAspect =
+    lockupSymbolBBox && lockupSymbolBBox.height > 0
+      ? lockupSymbolBBox.width / lockupSymbolBBox.height
+      : 1;
+  const activeAssemblyPreset = inferAssemblyPresetFromLockup(activeProject.lockup);
+  const activeLockupRatios = resolveLockupRatios(activeProject.lockup);
+  const lockupLayoutPreview = useMemo(
+    () =>
+      stage === 'lockup'
+        ? computeLockupLayout(activeProject, undefined, lockupSymbolBBox)
+        : null,
+    [stage, activeProject, lockupSymbolBBox],
+  );
+  const isPresetDefaultActive = isLockupMatchingPresetDefaults(activeProject.lockup);
+
+  const handleApplyAssemblyPreset = useCallback(
+    (presetId: LockupAssemblyPresetId, keepFrameRatio = false) => {
+      arcadeSynth.playClick();
+      handleUpdateLockup(buildAssemblyPresetPatch(presetId, keepFrameRatio));
+    },
+    [handleUpdateLockup],
+  );
+
+  const handleAdjustLockupRatio = useCallback(
+    (field: 'iconToTextWidth' | 'iconToCapHeight' | 'gapToIconHeight', value: number) => {
+      const nextRatios = buildAdjustedRatiosPatch(
+        activeProject.lockup,
+        lockupSymbolAspect,
+        field,
+        value,
+      );
+      handleUpdateLockup({ ratios: nextRatios });
+    },
+    [activeProject.lockup, lockupSymbolAspect, handleUpdateLockup],
   );
 
   const lockupVariants = activeProject.lockupVariants ?? [];
@@ -869,9 +931,10 @@ export function StudioApp({
   const handleAddLockupVariant = useCallback(() => {
     arcadeSynth.playDuplicate();
     const cur = activeProject.lockup;
-    const placeLabel = t.studio.lockup.placements[cur.placement];
+    const presetId = inferAssemblyPresetFromLockup(cur);
+    const presetLabel = t.studio.lockup.assemblyPresets[presetId];
     const nextNum = (activeProject.lockupVariants?.length ?? 0) + 1;
-    const autoName = `V${nextNum} · ${placeLabel}`;
+    const autoName = `V${nextNum} · ${presetLabel}`;
     const entry: LockupVariant = {
       id: makeId('lvar'),
       name: autoName,
@@ -887,7 +950,7 @@ export function StudioApp({
       }),
       false,
     );
-  }, [activeProject.lockup, activeProject.lockupVariants, commitChange, t.studio.lockup.placements]);
+  }, [activeProject.lockup, activeProject.lockupVariants, commitChange, t.studio.lockup.assemblyPresets]);
 
   const handleRenameLockupVariant = useCallback(
     (variantId: string, nextName: string) => {
@@ -913,59 +976,32 @@ export function StudioApp({
     const now = new Date().toISOString();
     const presets: Array<{ name: string; patch: Partial<LockupConfig> }> = [
       {
-        name: language === 'fr' ? 'Horizontal (Droite)' : 'Horizontal (Right)',
+        name: language === 'fr' ? 'Horizontale' : 'Horizontal',
         patch: {
-          placement: 'right',
-          ratioPreset: '16:9',
+          ...buildAssemblyPresetPatch('horizontal'),
           showBaseline: base.showBaseline,
-          symbolOffsetX: 0,
-          symbolOffsetY: 0,
-          textOffsetX: 0,
-          textOffsetY: 0,
-          baselineOffsetX: 0,
-          baselineOffsetY: 0,
         },
       },
       {
-        name: language === 'fr' ? 'Empilé (Dessous)' : 'Stacked (Bottom)',
+        name: language === 'fr' ? 'Verticale empilée' : 'Vertical stacked',
         patch: {
-          placement: 'bottom',
-          ratioPreset: '1:1',
+          ...buildAssemblyPresetPatch('stacked'),
           showBaseline: base.showBaseline,
-          symbolOffsetX: 0,
-          symbolOffsetY: 0,
-          textOffsetX: 0,
-          textOffsetY: 0,
-          baselineOffsetX: 0,
-          baselineOffsetY: 0,
         },
       },
       {
-        name: language === 'fr' ? 'Compact (Sans baseline)' : 'Compact (No baseline)',
+        name: language === 'fr' ? 'Centrée' : 'Centered',
         patch: {
-          placement: 'right',
+          ...buildAssemblyPresetPatch('centered'),
+          showBaseline: base.showBaseline,
+        },
+      },
+      {
+        name: language === 'fr' ? 'Horizontale compacte' : 'Compact horizontal',
+        patch: {
+          ...buildAssemblyPresetPatch('horizontal'),
           ratioPreset: '3:2',
           showBaseline: false,
-          symbolOffsetX: 0,
-          symbolOffsetY: 0,
-          textOffsetX: 0,
-          textOffsetY: 0,
-          baselineOffsetX: 0,
-          baselineOffsetY: 0,
-        },
-      },
-      {
-        name: language === 'fr' ? 'Inversé (Dessus)' : 'Inverted (Top)',
-        patch: {
-          placement: 'top',
-          ratioPreset: '4:3',
-          showBaseline: base.showBaseline,
-          symbolOffsetX: 0,
-          symbolOffsetY: 0,
-          textOffsetX: 0,
-          textOffsetY: 0,
-          baselineOffsetX: 0,
-          baselineOffsetY: 0,
         },
       },
     ];
@@ -1102,6 +1138,31 @@ export function StudioApp({
   const activeTextStyle = activeProject.lockup[fontTarget];
   const updateActiveTextStyle = useCallback(
     (patch: Partial<LockupConfig['brandName']>) => {
+      if (
+        fontTarget === 'brandName' &&
+        typeof patch.fontSize === 'number' &&
+        activeLockupRatios.enabled &&
+        patch.fontSize !== activeProject.lockup.brandName.fontSize
+      ) {
+        const oldSize = Math.max(12, activeProject.lockup.brandName.fontSize);
+        const newSize = Math.max(12, patch.fontSize);
+        const currentCap =
+          lockupLayoutPreview?.measuredRatios.iconToCapHeight ?? activeLockupRatios.iconToCapHeight;
+        const nextCap = currentCap * (oldSize / newSize);
+        const nextBrand = { ...activeProject.lockup.brandName, ...patch };
+        const nextRatios = buildAdjustedRatiosPatch(
+          { ...activeProject.lockup, brandName: nextBrand },
+          lockupSymbolAspect,
+          'iconToCapHeight',
+          nextCap,
+        );
+        handleUpdateLockup({
+          brandName: nextBrand,
+          ratios: nextRatios,
+        });
+        return;
+      }
+
       handleUpdateLockup({
         [fontTarget]: {
           ...activeTextStyle,
@@ -1109,7 +1170,16 @@ export function StudioApp({
         },
       } as Partial<LockupConfig>);
     },
-    [activeTextStyle, fontTarget, handleUpdateLockup],
+    [
+      activeLockupRatios.enabled,
+      activeLockupRatios.iconToCapHeight,
+      activeProject.lockup,
+      activeTextStyle,
+      fontTarget,
+      handleUpdateLockup,
+      lockupLayoutPreview?.measuredRatios.iconToCapHeight,
+      lockupSymbolAspect,
+    ],
   );
 
   const selectFontEntry = useCallback(
@@ -3096,20 +3166,6 @@ export function StudioApp({
                     type="button"
                     onClick={() => {
                       arcadeSynth.playClick();
-                      setLockupTab('text');
-                    }}
-                    className={`btn-soft h-7 rounded-full text-[12px] font-medium cursor-pointer ${
-                      lockupTab === 'text'
-                        ? 'bg-[var(--surface)] text-[var(--ink)] shadow-[0_1px_4px_rgba(0,0,0,0.08)]'
-                        : 'text-[var(--ink-muted)] hover:text-[var(--ink)]'
-                    }`}
-                  >
-                    {language === 'fr' ? 'Texte & Police' : 'Text & Font'}
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      arcadeSynth.playClick();
                       setLockupTab('layout');
                     }}
                     className={`btn-soft h-7 rounded-full text-[12px] font-medium cursor-pointer ${
@@ -3119,6 +3175,20 @@ export function StudioApp({
                     }`}
                   >
                     {language === 'fr' ? 'Mise en page' : 'Layout'}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      arcadeSynth.playClick();
+                      setLockupTab('text');
+                    }}
+                    className={`btn-soft h-7 rounded-full text-[12px] font-medium cursor-pointer ${
+                      lockupTab === 'text'
+                        ? 'bg-[var(--surface)] text-[var(--ink)] shadow-[0_1px_4px_rgba(0,0,0,0.08)]'
+                        : 'text-[var(--ink-muted)] hover:text-[var(--ink)]'
+                    }`}
+                  >
+                    {language === 'fr' ? 'Texte & Police' : 'Text & Font'}
                   </button>
                 </div>
               </div>
@@ -3501,58 +3571,330 @@ export function StudioApp({
                     </div>
                   </>
                 ) : (
-                  <div className="space-y-5 px-0.5">
+                  <div className="space-y-4 px-0.5">
+                    {/* 1. Professional Lockup Assembly Presets */}
                     <div>
-                      <p className="text-[12px] text-[var(--ink-muted)] mb-2">{t.studio.lockup.placement}</p>
-                      <div className="grid grid-cols-2 gap-1.5">
-                        {(['right', 'left', 'bottom', 'top'] as LockupPlacement[]).map((pl) => (
-                          <button
-                            key={pl}
-                            type="button"
-                            onClick={() => {
-                              arcadeSynth.playClick();
-                              handleUpdateLockup({
-                                placement: pl,
-                                symbolOffsetX: 0,
-                                symbolOffsetY: 0,
-                                textOffsetX: 0,
-                                textOffsetY: 0,
-                                baselineOffsetX: 0,
-                                baselineOffsetY: 0,
-                              });
-                            }}
-                            className={`btn-soft h-8 rounded-full text-[12px] font-medium cursor-pointer ${
-                              activeProject.lockup.placement === pl
-                                ? 'bg-[var(--ink)] text-[var(--surface)]'
-                                : 'bg-[var(--surface-subtle)] text-[var(--ink)] hover:bg-[var(--surface-hover)]'
-                            }`}
-                          >
-                            {t.studio.lockup.placements[pl]}
-                          </button>
-                        ))}
+                      <div className="flex items-center justify-between gap-2 mb-2">
+                        <p className="text-[12px] font-medium text-[var(--ink)]">
+                          {t.studio.lockup.assemblyPresetsTitle}
+                        </p>
+                        {!isPresetDefaultActive && (
+                          <Tooltip label={t.studio.lockup.resetPresetRatios} placement="top">
+                            <button
+                              type="button"
+                              onClick={() => handleApplyAssemblyPreset(activeAssemblyPreset, true)}
+                              data-testid="reset-lockup-preset-ratios"
+                              className="btn-soft h-6 px-2 rounded-full bg-[var(--surface-subtle)] hover:bg-[var(--surface-hover)] text-[10.5px] font-medium text-[var(--ink-muted)] hover:text-[var(--ink)] inline-flex items-center gap-1 cursor-pointer"
+                            >
+                              <ArrowCounterClockwise size={11} weight="regular" />
+                              <span>{t.studio.lockup.resetPresetRatios}</span>
+                            </button>
+                          </Tooltip>
+                        )}
+                      </div>
+
+                      <div className="grid grid-cols-3 gap-1.5">
+                        {LOCKUP_ASSEMBLY_PRESET_ORDER.map((presetId) => {
+                          const def = LOCKUP_ASSEMBLY_PRESETS[presetId];
+                          const isSelected = activeAssemblyPreset === presetId;
+                          return (
+                            <button
+                              key={presetId}
+                              type="button"
+                              data-assembly-preset={presetId}
+                              aria-pressed={isSelected}
+                              onClick={() => handleApplyAssemblyPreset(presetId, false)}
+                              className={`btn-soft p-2 rounded-[14px] flex flex-col items-center justify-center gap-1 cursor-pointer transition-all ${
+                                isSelected
+                                  ? 'bg-[var(--ink)] text-[var(--surface)] shadow-xs'
+                                  : 'bg-[var(--surface-subtle)] text-[var(--ink)] hover:bg-[var(--surface-hover)]'
+                              }`}
+                            >
+                              <svg
+                                viewBox="0 0 48 28"
+                                className="w-11 h-[24px]"
+                                aria-hidden="true"
+                              >
+                                {presetId === 'horizontal' && (
+                                  <>
+                                    <rect x="4" y="8" width="11" height="11" rx="2.5" fill="currentColor" />
+                                    <rect x="19" y="10.5" width="24" height="3.2" rx="1.6" fill="currentColor" opacity="0.9" />
+                                    <rect x="19" y="15.5" width="14" height="1.8" rx="0.9" fill="currentColor" opacity="0.45" />
+                                  </>
+                                )}
+                                {presetId === 'stacked' && (
+                                  <>
+                                    <rect x="18" y="3" width="12" height="12" rx="2.8" fill="currentColor" />
+                                    <rect x="10" y="18.5" width="28" height="3" rx="1.5" fill="currentColor" opacity="0.9" />
+                                    <rect x="16" y="23.2" width="16" height="1.6" rx="0.8" fill="currentColor" opacity="0.45" />
+                                  </>
+                                )}
+                                {presetId === 'centered' && (
+                                  <>
+                                    <rect x="17" y="2" width="14" height="14" rx="3.2" fill="currentColor" />
+                                    <rect x="13" y="20.5" width="22" height="2.4" rx="1.2" fill="currentColor" opacity="0.9" />
+                                    <rect x="18" y="24.5" width="12" height="1.4" rx="0.7" fill="currentColor" opacity="0.45" />
+                                  </>
+                                )}
+                              </svg>
+                              <span className="text-[11px] font-medium leading-tight">
+                                {t.studio.lockup.assemblyPresets[presetId]}
+                              </span>
+                              <span
+                                className={`num-tabular text-[9.5px] leading-none ${
+                                  isSelected ? 'text-[var(--surface)]/70' : 'text-[var(--ink-muted)]'
+                                }`}
+                              >
+                                {Number(def.iconToCapHeight.toFixed(2))}× · {Math.round(def.gapToIconHeight * 100)}%
+                              </span>
+                            </button>
+                          );
+                        })}
                       </div>
                     </div>
 
-                    <div>
-                      <p className="text-[12px] text-[var(--ink-muted)] mb-2">{t.studio.lockup.ratioPreset}</p>
-                      <div className="grid grid-cols-3 gap-1.5">
-                        {RATIO_KEYS.map((rk) => (
-                          <button
-                            key={rk}
-                            type="button"
-                            onClick={() => {
-                              arcadeSynth.playClick();
-                              handleUpdateLockup({ ratioPreset: rk });
-                            }}
-                            className={`btn-soft h-8 rounded-full num-tabular text-[12px] font-medium cursor-pointer ${
-                              activeProject.lockup.ratioPreset === rk
-                                ? 'bg-[var(--ink)] text-[var(--surface)]'
-                                : 'bg-[var(--surface-subtle)] text-[var(--ink)] hover:bg-[var(--surface-hover)]'
-                            }`}
-                          >
-                            {LOCKUP_RATIO_PRESETS[rk].label}
-                          </button>
-                        ))}
+                    {/* 2. Adjustable Proportional Ratios */}
+                    <div className="space-y-3 pt-1 border-t border-[var(--hairline)]">
+                      <div className="flex items-center justify-between gap-3 pt-2">
+                        <span className="text-[12px] font-medium text-[var(--ink)]">
+                          {t.studio.lockup.lockProportions}
+                        </span>
+                        <CalmSwitch
+                          checked={activeLockupRatios.enabled}
+                          ariaLabel={t.studio.lockup.lockProportions}
+                          onChange={() =>
+                            handleUpdateLockup({
+                              ratios: {
+                                ...activeLockupRatios,
+                                enabled: !activeLockupRatios.enabled,
+                              },
+                            })
+                          }
+                        />
+                      </div>
+
+                      {activeLockupRatios.enabled ? (
+                        <div className="space-y-3">
+                          <div>
+                            <div className="flex justify-between text-[11.5px] mb-1.5">
+                              <span className="text-[var(--ink-muted)]">
+                                {t.studio.lockup.iconToTextWidth}
+                              </span>
+                              <span className="num-tabular font-medium text-[var(--ink)]">
+                                {activeLockupRatios.iconToTextWidth.toFixed(2)}{' '}
+                                <span className="text-[var(--ink-muted)] font-normal">
+                                  ({Math.round(activeLockupRatios.iconToTextWidth * 100)}%)
+                                </span>
+                              </span>
+                            </div>
+                            <input
+                              type="range"
+                              aria-label={t.studio.lockup.iconToTextWidth}
+                              data-ratio-slider="iconToTextWidth"
+                              min={LOCKUP_RATIO_BOUNDS.iconToTextWidth.min}
+                              max={LOCKUP_RATIO_BOUNDS.iconToTextWidth.max}
+                              step={LOCKUP_RATIO_BOUNDS.iconToTextWidth.step}
+                              value={activeLockupRatios.iconToTextWidth}
+                              onChange={(e) =>
+                                handleAdjustLockupRatio('iconToTextWidth', Number(e.target.value))
+                              }
+                              className="calm-range"
+                            />
+                          </div>
+
+                          <div>
+                            <div className="flex justify-between text-[11.5px] mb-1.5">
+                              <span className="text-[var(--ink-muted)]">
+                                {t.studio.lockup.iconToCapHeight}
+                              </span>
+                              <span className="num-tabular font-medium text-[var(--ink)]">
+                                {activeLockupRatios.iconToCapHeight.toFixed(2)}×
+                              </span>
+                            </div>
+                            <input
+                              type="range"
+                              aria-label={t.studio.lockup.iconToCapHeight}
+                              data-ratio-slider="iconToCapHeight"
+                              min={LOCKUP_RATIO_BOUNDS.iconToCapHeight.min}
+                              max={LOCKUP_RATIO_BOUNDS.iconToCapHeight.max}
+                              step={LOCKUP_RATIO_BOUNDS.iconToCapHeight.step}
+                              value={activeLockupRatios.iconToCapHeight}
+                              onChange={(e) =>
+                                handleAdjustLockupRatio('iconToCapHeight', Number(e.target.value))
+                              }
+                              className="calm-range"
+                            />
+                          </div>
+
+                          <div>
+                            <div className="flex justify-between text-[11.5px] mb-1.5">
+                              <span className="text-[var(--ink-muted)]">
+                                {t.studio.lockup.gapToIconHeight}
+                              </span>
+                              <span className="num-tabular font-medium text-[var(--ink)]">
+                                {Math.round(activeLockupRatios.gapToIconHeight * 100)}%{' '}
+                                <span className="text-[var(--ink-muted)] font-normal">
+                                  ({activeLockupRatios.gapToIconHeight.toFixed(2)}×)
+                                </span>
+                              </span>
+                            </div>
+                            <input
+                              type="range"
+                              aria-label={t.studio.lockup.gapToIconHeight}
+                              data-ratio-slider="gapToIconHeight"
+                              min={LOCKUP_RATIO_BOUNDS.gapToIconHeight.min}
+                              max={LOCKUP_RATIO_BOUNDS.gapToIconHeight.max}
+                              step={LOCKUP_RATIO_BOUNDS.gapToIconHeight.step}
+                              value={activeLockupRatios.gapToIconHeight}
+                              onChange={(e) =>
+                                handleAdjustLockupRatio('gapToIconHeight', Number(e.target.value))
+                              }
+                              className="calm-range"
+                            />
+                          </div>
+
+                          {lockupLayoutPreview && (
+                            <div
+                              data-testid="lockup-measured-ratios"
+                              className="px-2.5 py-1.5 rounded-[12px] bg-[var(--surface-subtle)] flex items-center justify-between text-[10.5px] num-tabular text-[var(--ink-muted)]"
+                            >
+                              <span>{t.studio.lockup.measuredLabel}</span>
+                              <span className="text-[var(--ink)] font-medium">
+                                L {lockupLayoutPreview.measuredRatios.iconToTextWidth.toFixed(2)} · H{' '}
+                                {lockupLayoutPreview.measuredRatios.iconToCapHeight.toFixed(2)}× · E{' '}
+                                {Math.round(lockupLayoutPreview.measuredRatios.gapToIconHeight * 100)}%
+                              </span>
+                            </div>
+                          )}
+
+                          {/* Unified proportional resize slider */}
+                          <div className="pt-1">
+                            <div className="flex justify-between text-[12px] mb-1.5">
+                              <span className="text-[var(--ink-muted)]">{t.studio.lockup.globalScale}</span>
+                              <span className="num-tabular">{Math.round(activeProject.lockup.symbolScale * 100)}%</span>
+                            </div>
+                            <input
+                              type="range"
+                              aria-label={t.studio.lockup.globalScale}
+                              data-ratio-slider="globalScale"
+                              min={LOCKUP_RATIO_BOUNDS.globalScale.min}
+                              max={LOCKUP_RATIO_BOUNDS.globalScale.max}
+                              step={LOCKUP_RATIO_BOUNDS.globalScale.step}
+                              value={activeProject.lockup.symbolScale}
+                              onChange={(e) => handleUpdateLockup({ symbolScale: Number(e.target.value) })}
+                              className="calm-range"
+                            />
+                          </div>
+                        </div>
+                      ) : (
+                        <div className="space-y-3">
+                          <div>
+                            <div className="flex justify-between text-[12px] mb-1.5">
+                              <span className="text-[var(--ink-muted)]">{t.studio.lockup.symbolScale}</span>
+                              <span className="num-tabular">{Math.round(activeProject.lockup.symbolScale * 100)}%</span>
+                            </div>
+                            <input
+                              type="range"
+                              min={0.55}
+                              max={1.55}
+                              step={0.05}
+                              value={activeProject.lockup.symbolScale}
+                              onChange={(e) => handleUpdateLockup({ symbolScale: Number(e.target.value) })}
+                              className="calm-range"
+                            />
+                          </div>
+                          <div>
+                            <div className="flex justify-between text-[12px] mb-1.5">
+                              <span className="text-[var(--ink-muted)]">{t.studio.lockup.gap}</span>
+                              <span className="num-tabular">{activeProject.lockup.gap}</span>
+                            </div>
+                            <input
+                              type="range"
+                              min={0}
+                              max={180}
+                              step={4}
+                              value={activeProject.lockup.gap}
+                              onChange={(e) => handleUpdateLockup({ gap: Number(e.target.value) })}
+                              className="calm-range"
+                            />
+                          </div>
+                        </div>
+                      )}
+
+                      <div className={activeProject.lockup.showBaseline ? '' : 'opacity-30 cursor-not-allowed'}>
+                        <div className="flex justify-between text-[12px] mb-1.5">
+                          <span className="text-[var(--ink-muted)]">{t.studio.lockup.baselineGap}</span>
+                          <span className="num-tabular">
+                            {activeProject.lockup.showBaseline ? activeProject.lockup.baselineGap : '—'}
+                          </span>
+                        </div>
+                        <input
+                          type="range"
+                          min={-8}
+                          max={120}
+                          step={2}
+                          disabled={!activeProject.lockup.showBaseline}
+                          value={activeProject.lockup.baselineGap}
+                          onChange={(e) => handleUpdateLockup({ baselineGap: Number(e.target.value) })}
+                          className="calm-range"
+                        />
+                      </div>
+                    </div>
+
+                    {/* 3. Orientation & Frame Ratio */}
+                    <div className="space-y-3.5 pt-2 border-t border-[var(--hairline)]">
+                      <div>
+                        <p className="text-[12px] text-[var(--ink-muted)] mb-2">{t.studio.lockup.placement}</p>
+                        <div className="grid grid-cols-4 gap-1">
+                          {(['right', 'left', 'bottom', 'top'] as LockupPlacement[]).map((pl) => (
+                            <button
+                              key={pl}
+                              type="button"
+                              onClick={() => {
+                                arcadeSynth.playClick();
+                                handleUpdateLockup({
+                                  placement: pl,
+                                  symbolOffsetX: 0,
+                                  symbolOffsetY: 0,
+                                  textOffsetX: 0,
+                                  textOffsetY: 0,
+                                  baselineOffsetX: 0,
+                                  baselineOffsetY: 0,
+                                });
+                              }}
+                              className={`btn-soft h-7 rounded-full text-[11px] font-medium cursor-pointer ${
+                                activeProject.lockup.placement === pl
+                                  ? 'bg-[var(--ink)] text-[var(--surface)]'
+                                  : 'bg-[var(--surface-subtle)] text-[var(--ink)] hover:bg-[var(--surface-hover)]'
+                              }`}
+                            >
+                              {t.studio.lockup.placements[pl]}
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+
+                      <div>
+                        <p className="text-[12px] text-[var(--ink-muted)] mb-2">{t.studio.lockup.ratioPreset}</p>
+                        <div className="grid grid-cols-3 gap-1.5">
+                          {RATIO_KEYS.map((rk) => (
+                            <button
+                              key={rk}
+                              type="button"
+                              onClick={() => {
+                                arcadeSynth.playClick();
+                                handleUpdateLockup({ ratioPreset: rk });
+                              }}
+                              className={`btn-soft h-8 rounded-full num-tabular text-[12px] font-medium cursor-pointer ${
+                                activeProject.lockup.ratioPreset === rk
+                                  ? 'bg-[var(--ink)] text-[var(--surface)]'
+                                  : 'bg-[var(--surface-subtle)] text-[var(--ink)] hover:bg-[var(--surface-hover)]'
+                              }`}
+                            >
+                              {LOCKUP_RATIO_PRESETS[rk].label}
+                            </button>
+                          ))}
+                        </div>
                       </div>
                     </div>
 
@@ -3577,57 +3919,6 @@ export function StudioApp({
                             arcadeSynth.playClick();
                             setLockupSnapEnabled((s) => !s);
                           }}
-                        />
-                      </div>
-                    </div>
-
-                    <div className="space-y-3">
-                      <div>
-                        <div className="flex justify-between text-[12px] mb-1.5">
-                          <span className="text-[var(--ink-muted)]">{t.studio.lockup.symbolScale}</span>
-                          <span className="num-tabular">{Math.round(activeProject.lockup.symbolScale * 100)}%</span>
-                        </div>
-                        <input
-                          type="range"
-                          min={0.55}
-                          max={1.55}
-                          step={0.05}
-                          value={activeProject.lockup.symbolScale}
-                          onChange={(e) => handleUpdateLockup({ symbolScale: Number(e.target.value) })}
-                          className="calm-range"
-                        />
-                      </div>
-                      <div>
-                        <div className="flex justify-between text-[12px] mb-1.5">
-                          <span className="text-[var(--ink-muted)]">{t.studio.lockup.gap}</span>
-                          <span className="num-tabular">{activeProject.lockup.gap}</span>
-                        </div>
-                        <input
-                          type="range"
-                          min={0}
-                          max={180}
-                          step={4}
-                          value={activeProject.lockup.gap}
-                          onChange={(e) => handleUpdateLockup({ gap: Number(e.target.value) })}
-                          className="calm-range"
-                        />
-                      </div>
-                      <div className={activeProject.lockup.showBaseline ? '' : 'opacity-30 cursor-not-allowed'}>
-                        <div className="flex justify-between text-[12px] mb-1.5">
-                          <span className="text-[var(--ink-muted)]">{t.studio.lockup.baselineGap}</span>
-                          <span className="num-tabular">
-                            {activeProject.lockup.showBaseline ? activeProject.lockup.baselineGap : '—'}
-                          </span>
-                        </div>
-                        <input
-                          type="range"
-                          min={-8}
-                          max={120}
-                          step={2}
-                          disabled={!activeProject.lockup.showBaseline}
-                          value={activeProject.lockup.baselineGap}
-                          onChange={(e) => handleUpdateLockup({ baselineGap: Number(e.target.value) })}
-                          className="calm-range"
                         />
                       </div>
                     </div>

@@ -8,10 +8,17 @@ import {
   serializeProjectJson,
 } from '@/storage/projectStore';
 import { generateGridCurves } from './grids';
+import {
+  buildAdjustedRatiosPatch,
+  buildAssemblyPresetPatch,
+  LOCKUP_ASSEMBLY_PRESET_ORDER,
+  LOCKUP_ASSEMBLY_PRESETS,
+} from './lockupPresets';
 import { applyPerspectivePreset, isPerspectiveActive, PERSPECTIVE_PRESETS } from './perspective';
 import { buildPlanarGraph } from './planarBuilder';
 import {
   buildLockupPackZip,
+  buildSymbolGeometry,
   buildSymbolPaths,
   computeLockupLayout,
   generateExportSvg,
@@ -200,18 +207,19 @@ describe('BINKSY SHAPE - Export, Perspective & Project Persistence Conformance',
   it('applies fine symbolOffsetX/Y and baselineOffsetX/Y (for optical calibration & arrow nudging) accurately in layout and SVG export', async () => {
     const proj = createProjectDocument('Optical Check', 'sq-pure-4', true);
     const graph = buildPlanarGraph(generateGridCurves(proj.grid));
+    const { bbox } = buildSymbolGeometry(proj, graph, true);
 
-    const baseLayout = computeLockupLayout(proj);
+    const baseLayout = computeLockupLayout(proj, undefined, bbox);
     proj.lockup.symbolOffsetX = -14;
     proj.lockup.symbolOffsetY = 9;
     proj.lockup.baselineOffsetX = 3;
     proj.lockup.baselineOffsetY = -2;
 
-    const nudgedLayout = computeLockupLayout(proj);
-    expect(nudgedLayout.symbolX).toBe(baseLayout.symbolX - 14);
-    expect(nudgedLayout.symbolY).toBe(baseLayout.symbolY + 9);
-    expect(nudgedLayout.baselineX).toBe(baseLayout.baselineX + 3);
-    expect(nudgedLayout.baselineY).toBe(baseLayout.baselineY - 2);
+    const nudgedLayout = computeLockupLayout(proj, undefined, bbox);
+    expect(nudgedLayout.symbolX).toBeCloseTo(baseLayout.symbolX - 14, 2);
+    expect(nudgedLayout.symbolY).toBeCloseTo(baseLayout.symbolY + 9, 2);
+    expect(nudgedLayout.baselineX).toBeCloseTo(baseLayout.baselineX + 3, 2);
+    expect(nudgedLayout.baselineY).toBeCloseTo(baseLayout.baselineY - 2, 2);
 
     const svgRes = await generateExportSvg(proj, graph, {
       ...BASE_EXPORT_OPTS,
@@ -220,5 +228,124 @@ describe('BINKSY SHAPE - Export, Perspective & Project Persistence Conformance',
     });
     expect(svgRes.svg).toContain(`x="${nudgedLayout.baselineX}"`);
     expect(svgRes.svg).not.toContain('NaN');
+  });
+
+  it('applies professional horizontal, stacked & centered assembly presets by default and strictly preserves ratios on resize', async () => {
+    const proj = createProjectDocument('SOLARIS', 'sq-pure-4', true);
+    const graph = buildPlanarGraph(generateGridCurves(proj.grid));
+
+    // Default project starts with horizontal preset & proportional ratios active
+    expect(proj.lockup.assemblyPreset).toBe('horizontal');
+    expect(proj.lockup.ratios?.enabled).toBe(true);
+    expect(proj.lockup.ratios?.iconToTextWidth).toBe(LOCKUP_ASSEMBLY_PRESETS.horizontal.iconToTextWidth);
+    expect(proj.lockup.ratios?.iconToCapHeight).toBe(LOCKUP_ASSEMBLY_PRESETS.horizontal.iconToCapHeight);
+    expect(proj.lockup.ratios?.gapToIconHeight).toBe(LOCKUP_ASSEMBLY_PRESETS.horizontal.gapToIconHeight);
+
+    const frameRatios: LockupRatioPreset[] = ['1:1', '1:1.618', '3:2', '2:1', '4:3', '16:9'];
+    const scales = [0.5, 0.85, 1.0, 1.3];
+
+    for (const presetId of LOCKUP_ASSEMBLY_PRESET_ORDER) {
+      const def = LOCKUP_ASSEMBLY_PRESETS[presetId];
+      proj.lockup = { ...proj.lockup, ...buildAssemblyPresetPatch(presetId) };
+      const refLayout = computeLockupLayout(proj);
+
+      // Gap proportion matches preset strictly
+      expect(refLayout.measuredRatios.gapToIconHeight).toBeCloseTo(def.gapToIconHeight, 2);
+      // Cap-height and icon/text width ratios sit tightly around professional preset targets
+      expect(refLayout.measuredRatios.iconToCapHeight).toBeCloseTo(def.iconToCapHeight, 1);
+      expect(refLayout.measuredRatios.iconToTextWidth).toBeCloseTo(def.iconToTextWidth, 1);
+
+      // Strict ratio invariance across global scale resizes
+      for (const sc of scales) {
+        proj.lockup.symbolScale = sc;
+        const resized = computeLockupLayout(proj);
+        expect(resized.measuredRatios.iconToTextWidth).toBeCloseTo(refLayout.measuredRatios.iconToTextWidth, 3);
+        expect(resized.measuredRatios.iconToCapHeight).toBeCloseTo(refLayout.measuredRatios.iconToCapHeight, 3);
+        expect(resized.measuredRatios.gapToIconHeight).toBeCloseTo(refLayout.measuredRatios.gapToIconHeight, 3);
+        expect(resized.effectiveNameFontSize / resized.symbolHeight).toBeCloseTo(
+          refLayout.effectiveNameFontSize / refLayout.symbolHeight,
+          3,
+        );
+      }
+
+      // Strict ratio invariance across all frame aspect ratios (no clipping at scale=1)
+      proj.lockup.symbolScale = 1;
+      for (const frameRatio of frameRatios) {
+        proj.lockup.ratioPreset = frameRatio;
+        const framed = computeLockupLayout(proj);
+        expect(framed.measuredRatios.iconToTextWidth).toBeCloseTo(refLayout.measuredRatios.iconToTextWidth, 3);
+        expect(framed.measuredRatios.iconToCapHeight).toBeCloseTo(refLayout.measuredRatios.iconToCapHeight, 3);
+        expect(framed.measuredRatios.gapToIconHeight).toBeCloseTo(refLayout.measuredRatios.gapToIconHeight, 3);
+        expect(framed.lockupBounds.x).toBeGreaterThanOrEqual(20);
+        expect(framed.lockupBounds.y).toBeGreaterThanOrEqual(20);
+        expect(framed.lockupBounds.x + framed.lockupBounds.width).toBeLessThanOrEqual(framed.frameW - 20);
+        expect(framed.lockupBounds.y + framed.lockupBounds.height).toBeLessThanOrEqual(framed.frameH - 20);
+      }
+
+      // Exported SVG uses exact computed proportional font sizes without NaN
+      const svgRes = await generateExportSvg(proj, graph, {
+        ...BASE_EXPORT_OPTS,
+        target: 'fullLogo',
+        background: 'light',
+      });
+      expect(svgRes.svg).not.toContain('NaN');
+      expect(svgRes.svg).toContain('SOLARIS');
+    }
+  });
+
+  it('allows direct adjustment of each ratio independently, handles non-square symbols & extreme brand lengths, and persists in JSON', () => {
+    const proj = createProjectDocument('SOLARIS', 'sq-pure-4', true);
+    const wideBBox = { minX: 100, minY: 250, maxX: 900, maxY: 750, width: 800, height: 500 }; // aspect 1.6
+
+    // 1. Direct adjustment of iconToCapHeight
+    proj.lockup.ratios = buildAdjustedRatiosPatch(proj.lockup, 1.6, 'iconToCapHeight', 2.0);
+    const capLayout = computeLockupLayout(proj, undefined, wideBBox);
+    expect(capLayout.measuredRatios.iconToCapHeight).toBeCloseTo(2.0, 2);
+    expect(capLayout.symbolWidth / capLayout.symbolHeight).toBeCloseTo(1.6, 2);
+
+    // 2. Direct adjustment of iconToTextWidth
+    proj.lockup.ratios = buildAdjustedRatiosPatch(proj.lockup, 1.6, 'iconToTextWidth', 0.55);
+    const widthLayout = computeLockupLayout(proj, undefined, wideBBox);
+    expect(widthLayout.measuredRatios.iconToTextWidth).toBeCloseTo(0.55, 2);
+
+    // 3. Direct adjustment of gapToIconHeight (independent)
+    proj.lockup.ratios = buildAdjustedRatiosPatch(proj.lockup, 1.6, 'gapToIconHeight', 0.44);
+    const gapLayout = computeLockupLayout(proj, undefined, wideBBox);
+    expect(gapLayout.measuredRatios.gapToIconHeight).toBeCloseTo(0.44, 2);
+    expect(gapLayout.textAnchorX - (gapLayout.symbolX + gapLayout.symbolWidth)).toBeCloseTo(
+      gapLayout.symbolHeight * 0.44,
+      1,
+    );
+
+    // 4. Short & long brand names stay balanced inside frame across all presets
+    for (const label of ['AI', 'ATELIER SOLARIS INTERNATIONAL']) {
+      proj.lockup.brandName.text = label;
+      for (const presetId of LOCKUP_ASSEMBLY_PRESET_ORDER) {
+        proj.lockup = { ...proj.lockup, ...buildAssemblyPresetPatch(presetId) };
+        const layout = computeLockupLayout(proj, undefined, wideBBox);
+        expect(layout.lockupBounds.x).toBeGreaterThanOrEqual(20);
+        expect(layout.lockupBounds.y).toBeGreaterThanOrEqual(20);
+        expect(layout.lockupBounds.x + layout.lockupBounds.width).toBeLessThanOrEqual(layout.frameW - 20);
+        expect(layout.lockupBounds.y + layout.lockupBounds.height).toBeLessThanOrEqual(layout.frameH - 20);
+      }
+    }
+
+    // 5. JSON round-trip preserves assemblyPreset and custom ratios
+    proj.lockup = {
+      ...proj.lockup,
+      ...buildAssemblyPresetPatch('centered'),
+      ratios: {
+        enabled: true,
+        iconToTextWidth: 0.58,
+        iconToCapHeight: 2.8,
+        gapToIconHeight: 0.42,
+        priority: 'capHeight',
+      },
+    };
+    const roundTrip = parseProjectJson(serializeProjectJson(proj));
+    expect(roundTrip).not.toBeNull();
+    expect(roundTrip!.lockup.assemblyPreset).toBe('centered');
+    expect(roundTrip!.lockup.ratios?.iconToCapHeight).toBe(2.8);
+    expect(roundTrip!.lockup.ratios?.gapToIconHeight).toBe(0.42);
   });
 });

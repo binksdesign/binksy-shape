@@ -5,6 +5,11 @@ import { TRANSLATIONS } from '@/i18n/translations';
 import { roundN } from '@/engine/geometry';
 import { buildSymbolGeometry, computeLockupLayout } from '@/engine/exportEngine';
 import { ensureGoogleFontLoaded } from '@/engine/googleFonts';
+import {
+  clampNumber,
+  inferAssemblyPresetFromLockup,
+  LOCKUP_RATIO_BOUNDS,
+} from '@/engine/lockupPresets';
 import type { PlanarGraph } from '@/engine/planarBuilder';
 import { arcadeSynth } from '@/audio/arcadeSynth';
 import { useCanvasViewportZoom } from '@/hooks/useCanvasViewportZoom';
@@ -52,6 +57,8 @@ export function LockupCanvas({
   const baselineTextRef = useRef<SVGTextElement>(null);
 
   const [draggingTarget, setDraggingTarget] = useState<LockupSelectableTarget | null>(null);
+  const [resizingLockup, setResizingLockup] = useState(false);
+  const [fontMetricsTick, setFontMetricsTick] = useState(0);
   const [snapGuideX, setSnapGuideX] = useState<number | null>(null);
   const [snapGuideY, setSnapGuideY] = useState<number | null>(null);
   const [selectionBox, setSelectionBox] = useState<SelectionBox | null>(null);
@@ -73,6 +80,13 @@ export function LockupCanvas({
     clientY: 0,
     origX: 0,
     origY: 0,
+  });
+
+  const resizeStartRef = useRef({
+    centerX: 0,
+    centerY: 0,
+    startDist: 1,
+    origScale: 1,
   });
 
   const { lockup } = project;
@@ -228,16 +242,39 @@ export function LockupCanvas({
     }
   }, [lockup.baseline.fontFamily, lockup.showBaseline]);
 
-  const layout = useMemo(() => computeLockupLayout(project), [project]);
+  // Re-measure exact font cap-height & advance widths as soon as newly loaded web/local fonts settle
+  useEffect(() => {
+    if (typeof document === 'undefined' || !('fonts' in document)) return;
+    let active = true;
+    const bump = () => {
+      if (active) setFontMetricsTick((n) => n + 1);
+    };
+    document.fonts.ready.then(bump).catch(() => {});
+    document.fonts.addEventListener?.('loadingdone', bump);
+    return () => {
+      active = false;
+      document.fonts.removeEventListener?.('loadingdone', bump);
+    };
+  }, [lockup.brandName.fontFamily, lockup.brandName.fontWeight, lockup.baseline.fontFamily]);
+
   const { paths: symbolPaths, bbox } = useMemo(
     () => buildSymbolGeometry(project, graph, true),
     [project, graph],
   );
+  const layout = useMemo(
+    () => computeLockupLayout(project, undefined, bbox),
+    [project, bbox, fontMetricsTick],
+  );
 
-  const symScale = layout.symbolSize / Math.max(bbox.width, bbox.height, 1);
-  const symCenterOffsetX = (layout.symbolSize - bbox.width * symScale) / 2;
-  const symCenterOffsetY = (layout.symbolSize - bbox.height * symScale) / 2;
+  const symScale = Math.min(
+    layout.symbolWidth / Math.max(bbox.width, 1),
+    layout.symbolHeight / Math.max(bbox.height, 1),
+  );
+  const symCenterOffsetX = (layout.symbolWidth - bbox.width * symScale) / 2;
+  const symCenterOffsetY = (layout.symbolHeight - bbox.height * symScale) / 2;
   const symTransform = `translate(${roundN(layout.symbolX + symCenterOffsetX)} ${roundN(layout.symbolY + symCenterOffsetY)}) scale(${roundN(symScale, 4)}) translate(${roundN(-bbox.minX)} ${roundN(-bbox.minY)})`;
+  const activeAssemblyPreset = inferAssemblyPresetFromLockup(lockup);
+  const isHorizontalLayout = lockup.placement === 'right' || lockup.placement === 'left';
 
   const showName = layout.nameLines.length > 0;
   const showBase = layout.baselineLines.length > 0;
@@ -256,8 +293,8 @@ export function LockupCanvas({
       return;
     }
     if (selectedTarget === 'symbol') {
-      const w = symbolPaths.length > 0 ? bbox.width * symScale : layout.symbolSize;
-      const h = symbolPaths.length > 0 ? bbox.height * symScale : layout.symbolSize;
+      const w = symbolPaths.length > 0 ? bbox.width * symScale : layout.symbolWidth;
+      const h = symbolPaths.length > 0 ? bbox.height * symScale : layout.symbolHeight;
       const x = symbolPaths.length > 0 ? layout.symbolX + symCenterOffsetX : layout.symbolX;
       const y = symbolPaths.length > 0 ? layout.symbolY + symCenterOffsetY : layout.symbolY;
       setSelectionBox({ x: x - 12, y: y - 12, width: w + 24, height: h + 24 });
@@ -293,6 +330,35 @@ export function LockupCanvas({
     lockup.brandName,
     lockup.baseline,
   ]);
+
+  const startProportionalResize = (e: React.PointerEvent) => {
+    if (spacePressedRef.current || spacePressed || e.button === 1 || !svgRef.current) {
+      return;
+    }
+    e.stopPropagation();
+    const rect = svgRef.current.getBoundingClientRect();
+    const scaleX = layout.frameW / Math.max(1, rect.width);
+    const scaleY = layout.frameH / Math.max(1, rect.height);
+    const pointerSvgX = (e.clientX - rect.left) * scaleX;
+    const pointerSvgY = (e.clientY - rect.top) * scaleY;
+    const cx = layout.lockupBounds.x + layout.lockupBounds.width / 2;
+    const cy = layout.lockupBounds.y + layout.lockupBounds.height / 2;
+    const startDist = Math.max(24, Math.hypot(pointerSvgX - cx, pointerSvgY - cy));
+
+    try {
+      svgRef.current.setPointerCapture(e.pointerId);
+    } catch {
+      // ignore synthetic events
+    }
+
+    setResizingLockup(true);
+    resizeStartRef.current = {
+      centerX: cx,
+      centerY: cy,
+      startDist,
+      origScale: lockup.symbolScale || 1,
+    };
+  };
 
   const startDrag = (target: LockupSelectableTarget, e: React.PointerEvent) => {
     if (spacePressedRef.current || spacePressed || e.button === 1) {
@@ -333,6 +399,29 @@ export function LockupCanvas({
   };
 
   const handlePointerMove = (e: React.PointerEvent<SVGSVGElement>) => {
+    if (resizingLockup && svgRef.current) {
+      const rect = svgRef.current.getBoundingClientRect();
+      const scaleX = layout.frameW / Math.max(1, rect.width);
+      const scaleY = layout.frameH / Math.max(1, rect.height);
+      const pointerSvgX = (e.clientX - rect.left) * scaleX;
+      const pointerSvgY = (e.clientY - rect.top) * scaleY;
+      const dist = Math.max(
+        16,
+        Math.hypot(
+          pointerSvgX - resizeStartRef.current.centerX,
+          pointerSvgY - resizeStartRef.current.centerY,
+        ),
+      );
+      const factor = dist / Math.max(1, resizeStartRef.current.startDist);
+      const nextScale = clampNumber(
+        Math.round(resizeStartRef.current.origScale * factor * 50) / 50,
+        LOCKUP_RATIO_BOUNDS.globalScale.min,
+        LOCKUP_RATIO_BOUNDS.globalScale.max,
+      );
+      onUpdateLockup({ symbolScale: nextScale });
+      return;
+    }
+
     if (!draggingTarget || !svgRef.current) return;
     const rect = svgRef.current.getBoundingClientRect();
     const scaleX = layout.frameW / Math.max(1, rect.width);
@@ -348,7 +437,7 @@ export function LockupCanvas({
       if (Math.abs(nextX) < SNAP_THRESHOLD) {
         nextX = 0;
         if (draggingTarget === 'symbol') {
-          guideX = layout.symbolX - (lockup.symbolOffsetX ?? 0) + layout.symbolSize / 2;
+          guideX = layout.symbolX - (lockup.symbolOffsetX ?? 0) + layout.symbolWidth / 2;
         } else if (draggingTarget === 'brand') {
           guideX = layout.textAnchorX - lockup.textOffsetX;
         } else {
@@ -359,11 +448,11 @@ export function LockupCanvas({
         nextY = 0;
         const lastNameLineY = layout.nameY + Math.max(0, layout.nameLines.length - 1) * layout.nameLineHeight;
         if (draggingTarget === 'symbol') {
-          guideY = layout.symbolY - (lockup.symbolOffsetY ?? 0) + layout.symbolSize / 2;
+          guideY = layout.symbolY - (lockup.symbolOffsetY ?? 0) + layout.symbolHeight / 2;
         } else if (draggingTarget === 'brand') {
-          guideY = layout.symbolY + layout.symbolSize / 2;
+          guideY = layout.symbolY + layout.symbolHeight / 2;
         } else {
-          guideY = lastNameLineY + lockup.baselineGap + lockup.baseline.fontSize;
+          guideY = lastNameLineY + layout.effectiveBaselineGap + layout.effectiveBaselineCapHeight;
         }
       }
     }
@@ -382,6 +471,7 @@ export function LockupCanvas({
 
   const endDrag = () => {
     setDraggingTarget(null);
+    setResizingLockup(false);
     setSnapGuideX(null);
     setSnapGuideY(null);
   };
@@ -457,17 +547,69 @@ export function LockupCanvas({
               />
               <line x1={layout.frameW / 2} y1="24" x2={layout.frameW / 2} y2={layout.frameH - 24} strokeOpacity="0.14" />
               <line x1="24" y1={layout.frameH / 2} x2={layout.frameW - 24} y2={layout.frameH / 2} strokeOpacity="0.14" />
+              {/* Subtle optical alignment & spacing guides */}
+              {layout.proportionalEnabled && showName && (
+                <g stroke="#EA581D" strokeOpacity="0.22" strokeWidth="1">
+                  {/* Cap-height & baseline band for brand name */}
+                  <line
+                    x1={Math.max(48, layout.lockupBounds.x - 16)}
+                    y1={layout.nameY - layout.effectiveNameCapHeight}
+                    x2={Math.min(layout.frameW - 48, layout.lockupBounds.x + layout.lockupBounds.width + 16)}
+                    y2={layout.nameY - layout.effectiveNameCapHeight}
+                    strokeDasharray="3 5"
+                  />
+                  <line
+                    x1={Math.max(48, layout.lockupBounds.x - 16)}
+                    y1={layout.nameY}
+                    x2={Math.min(layout.frameW - 48, layout.lockupBounds.x + layout.lockupBounds.width + 16)}
+                    y2={layout.nameY}
+                    strokeDasharray="3 5"
+                  />
+                  {/* Icon-to-text gap callout */}
+                  {isHorizontalLayout ? (
+                    <rect
+                      x={
+                        lockup.placement === 'right'
+                          ? layout.symbolX + layout.symbolWidth
+                          : layout.symbolX - layout.effectiveGap
+                      }
+                      y={layout.symbolY}
+                      width={Math.max(0, layout.effectiveGap)}
+                      height={layout.symbolHeight}
+                      fill="#EA581D"
+                      fillOpacity="0.06"
+                      stroke="none"
+                    />
+                  ) : (
+                    <rect
+                      x={layout.symbolX}
+                      y={
+                        lockup.placement === 'bottom'
+                          ? layout.symbolY + layout.symbolHeight
+                          : layout.symbolY - layout.effectiveGap
+                      }
+                      width={layout.symbolWidth}
+                      height={Math.max(0, layout.effectiveGap)}
+                      fill="#EA581D"
+                      fillOpacity="0.06"
+                      stroke="none"
+                    />
+                  )}
+                </g>
+              )}
               <text
                 x="56"
                 y="70"
                 fill="#EA581D"
-                fillOpacity="0.65"
+                fillOpacity="0.7"
                 fontFamily="Inter, sans-serif"
                 fontWeight="500"
-                fontSize="16"
+                fontSize="15"
                 stroke="none"
               >
-                {lockup.ratioPreset} · {layout.frameW} × {layout.frameH}
+                {t.studio.lockup.assemblyPresetFull[activeAssemblyPreset].toUpperCase()} · {lockup.ratioPreset} ·{' '}
+                W {layout.measuredRatios.iconToTextWidth.toFixed(2)} · H {layout.measuredRatios.iconToCapHeight.toFixed(2)}× ·{' '}
+                GAP {Math.round(layout.measuredRatios.gapToIconHeight * 100)}%
               </text>
             </g>
           )}
@@ -508,8 +650,8 @@ export function LockupCanvas({
             <rect
               x={layout.symbolX}
               y={layout.symbolY}
-              width={layout.symbolSize}
-              height={layout.symbolSize}
+              width={layout.symbolWidth}
+              height={layout.symbolHeight}
               fill="transparent"
             />
             {symbolPaths.length > 0 ? (
@@ -529,8 +671,8 @@ export function LockupCanvas({
                 <rect
                   x={layout.symbolX}
                   y={layout.symbolY}
-                  width={layout.symbolSize}
-                  height={layout.symbolSize}
+                  width={layout.symbolWidth}
+                  height={layout.symbolHeight}
                   rx="24"
                   fill="none"
                   stroke="#EA581D"
@@ -539,8 +681,8 @@ export function LockupCanvas({
                   strokeDasharray="10 8"
                 />
                 <text
-                  x={layout.symbolX + layout.symbolSize / 2}
-                  y={layout.symbolY + layout.symbolSize / 2 + 6}
+                  x={layout.symbolX + layout.symbolWidth / 2}
+                  y={layout.symbolY + layout.symbolHeight / 2 + 6}
                   textAnchor="middle"
                   fill="#EA581D"
                   fillOpacity="0.7"
@@ -565,8 +707,8 @@ export function LockupCanvas({
               fill={lockup.brandName.color}
               fontFamily={`'${lockup.brandName.fontFamily}', sans-serif`}
               fontWeight={lockup.brandName.fontWeight}
-              fontSize={lockup.brandName.fontSize}
-              letterSpacing={lockup.brandName.letterSpacing}
+              fontSize={layout.effectiveNameFontSize}
+              letterSpacing={layout.effectiveNameLetterSpacing}
               onPointerDown={(e) => startDrag('brand', e)}
               className={`${spacePressed ? 'cursor-grab' : 'cursor-move hover:opacity-80'} transition-opacity`}
             >
@@ -593,8 +735,8 @@ export function LockupCanvas({
               fill={lockup.baseline.color}
               fontFamily={`'${lockup.baseline.fontFamily}', sans-serif`}
               fontWeight={lockup.baseline.fontWeight}
-              fontSize={lockup.baseline.fontSize}
-              letterSpacing={lockup.baseline.letterSpacing}
+              fontSize={layout.effectiveBaselineFontSize}
+              letterSpacing={layout.effectiveBaselineLetterSpacing}
               onPointerDown={(e) => startDrag('baseline', e)}
               className={`${spacePressed ? 'cursor-grab' : 'cursor-move hover:opacity-80'} transition-opacity`}
             >
@@ -610,9 +752,9 @@ export function LockupCanvas({
             </text>
           )}
 
-          {/* Crisp subtle selection outline for arrow-key nudging */}
+          {/* Crisp subtle selection outline for arrow-key nudging & proportional corner scaling */}
           {selectionBox && (
-            <g id="lockup-selection-box" pointerEvents="none">
+            <g id="lockup-selection-box">
               <rect
                 x={selectionBox.x}
                 y={selectionBox.y}
@@ -623,22 +765,36 @@ export function LockupCanvas({
                 stroke="#EA581D"
                 strokeWidth="1.8"
                 strokeDasharray="6 5"
+                pointerEvents="none"
               />
-              {[
-                [selectionBox.x, selectionBox.y],
-                [selectionBox.x + selectionBox.width, selectionBox.y],
-                [selectionBox.x + selectionBox.width, selectionBox.y + selectionBox.height],
-                [selectionBox.x, selectionBox.y + selectionBox.height],
-              ].map(([cx, cy], idx) => (
-                <circle
+              {(
+                [
+                  [selectionBox.x, selectionBox.y, 'cursor-nwse-resize'],
+                  [selectionBox.x + selectionBox.width, selectionBox.y, 'cursor-nesw-resize'],
+                  [selectionBox.x + selectionBox.width, selectionBox.y + selectionBox.height, 'cursor-nwse-resize'],
+                  [selectionBox.x, selectionBox.y + selectionBox.height, 'cursor-nesw-resize'],
+                ] as const
+              ).map(([cx, cy, cursorCls], idx) => (
+                <g
                   key={idx}
-                  cx={cx}
-                  cy={cy}
-                  r="4"
-                  fill="#FFFFFF"
-                  stroke="#EA581D"
-                  strokeWidth="1.8"
-                />
+                  data-lockup-item="resize-handle"
+                  data-resize-handle="true"
+                  onPointerDown={layout.proportionalEnabled ? startProportionalResize : undefined}
+                  className={layout.proportionalEnabled ? cursorCls : undefined}
+                  pointerEvents={layout.proportionalEnabled ? 'all' : 'none'}
+                >
+                  {layout.proportionalEnabled && (
+                    <circle cx={cx} cy={cy} r="11" fill="transparent" />
+                  )}
+                  <circle
+                    cx={cx}
+                    cy={cy}
+                    r="4.5"
+                    fill="#FFFFFF"
+                    stroke="#EA581D"
+                    strokeWidth="1.8"
+                  />
+                </g>
               ))}
             </g>
           )}
@@ -650,6 +806,12 @@ export function LockupCanvas({
             <span className="font-medium">{selectedLabel}</span>
             <span className="text-[var(--ink-muted)]">·</span>
             <span className="text-[var(--ink-muted)]">{t.studio.lockup.arrowNudgeHint}</span>
+            {layout.proportionalEnabled && (
+              <>
+                <span className="text-[var(--ink-muted)]">·</span>
+                <span className="text-[var(--ink-muted)]">{t.studio.lockup.resizeCornerHint}</span>
+              </>
+            )}
             {(selectedOffsets.x !== 0 || selectedOffsets.y !== 0) && (
               <>
                 <span className="text-[var(--ink-muted)]">·</span>

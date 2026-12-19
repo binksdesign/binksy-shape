@@ -144,6 +144,26 @@ export interface Translations {
       brandName: string;
       baseline: string;
       showBaseline: string;
+      assemblyPresetsTitle: string;
+      assemblyPresets: {
+        horizontal: string;
+        stacked: string;
+        centered: string;
+      };
+      assemblyPresetFull: {
+        horizontal: string;
+        stacked: string;
+        centered: string;
+      };
+      proportionalRatiosTitle: string;
+      lockProportions: string;
+      iconToTextWidth: string;
+      iconToCapHeight: string;
+      gapToIconHeight: string;
+      resetPresetRatios: string;
+      globalScale: string;
+      measuredLabel: string;
+      resizeCornerHint: string;
       placement: string;
       placements: {
         right: string;
@@ -408,6 +428,26 @@ export const TRANSLATIONS: Record<Language, Translations> = {
         brandName: 'Nom de marque',
         baseline: 'Baseline',
         showBaseline: 'Afficher la baseline',
+        assemblyPresetsTitle: 'Presets d’assemblage',
+        assemblyPresets: {
+          horizontal: 'Horizontale',
+          stacked: 'Empilée',
+          centered: 'Centrée',
+        },
+        assemblyPresetFull: {
+          horizontal: 'Horizontale',
+          stacked: 'Verticale empilée',
+          centered: 'Centrée',
+        },
+        proportionalRatiosTitle: 'Ratios proportionnels',
+        lockProportions: 'Proportions verrouillées',
+        iconToTextWidth: 'Largeur icône / texte',
+        iconToCapHeight: 'Hauteur icône / capitale',
+        gapToIconHeight: 'Espace / hauteur icône',
+        resetPresetRatios: 'Rétablir le preset',
+        globalScale: 'Échelle du lockup',
+        measuredLabel: 'Rendu réel',
+        resizeCornerHint: 'Coins = redimensionner proportionnellement',
         placement: 'Disposition',
         placements: {
           right: 'Droite',
@@ -670,6 +710,26 @@ export const TRANSLATIONS: Record<Language, Translations> = {
         brandName: 'Brand name',
         baseline: 'Baseline',
         showBaseline: 'Show baseline',
+        assemblyPresetsTitle: 'Assembly presets',
+        assemblyPresets: {
+          horizontal: 'Horizontal',
+          stacked: 'Stacked',
+          centered: 'Centered',
+        },
+        assemblyPresetFull: {
+          horizontal: 'Horizontal',
+          stacked: 'Vertical stacked',
+          centered: 'Centered',
+        },
+        proportionalRatiosTitle: 'Proportional ratios',
+        lockProportions: 'Lock proportions',
+        iconToTextWidth: 'Icon / text width',
+        iconToCapHeight: 'Icon / cap height',
+        gapToIconHeight: 'Gap / icon height',
+        resetPresetRatios: 'Reset preset',
+        globalScale: 'Lockup scale',
+        measuredLabel: 'Measured',
+        resizeCornerHint: 'Corners = resize proportionally',
         placement: 'Placement',
         placements: {
           right: 'Right',

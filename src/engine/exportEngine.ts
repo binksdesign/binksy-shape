@@ -8,6 +8,15 @@ import type {
 import { ARTBOARD_SIZE, roundN } from './geometry';
 import { isLocalFontFamily, loadOpentypeFont, textToSvgOutlinePath } from './googleFonts';
 import {
+  buildAssemblyPresetPatch,
+  clampNumber,
+  inferAssemblyPresetFromLockup,
+  LOCKUP_ASSEMBLY_PRESETS,
+  LOCKUP_RATIO_BOUNDS,
+  measureLockupTextMetrics,
+  resolveLockupRatios,
+} from './lockupPresets';
+import {
   buildPerspectiveHomography,
   isPerspectiveActive,
   warpSvgPathWithHomography,
@@ -36,7 +45,19 @@ export interface ComputedLockupLayout {
   frameH: number;
   symbolX: number;
   symbolY: number;
+  symbolWidth: number;
+  symbolHeight: number;
+  /** Max(symbolWidth, symbolHeight) kept for backwards compatibility */
   symbolSize: number;
+  effectiveGap: number;
+  effectiveBaselineGap: number;
+  effectiveNameFontSize: number;
+  effectiveNameLetterSpacing: number;
+  effectiveNameCapHeight: number;
+  effectiveBaselineFontSize: number;
+  effectiveBaselineLetterSpacing: number;
+  effectiveBaselineCapHeight: number;
+  effectiveTextWidth: number;
   textAnchorX: number;
   nameY: number;
   nameLines: string[];
@@ -47,6 +68,18 @@ export interface ComputedLockupLayout {
   baselineLineHeight: number;
   svgTextAnchor: 'start' | 'middle' | 'end';
   align: 'start' | 'center' | 'end';
+  /** Actual achieved proportional ratios */
+  measuredRatios: {
+    iconToTextWidth: number;
+    iconToCapHeight: number;
+    gapToIconHeight: number;
+  };
+  /** Visual bounding box of the full lockup (including offsets) */
+  lockupBounds: { x: number; y: number; width: number; height: number };
+  /** Uniform proportional scale factor applied to fit the frame */
+  uniformScale: number;
+  /** Whether strict proportional lockup mode is active */
+  proportionalEnabled: boolean;
 }
 
 export function splitDisplayLines(text: string, uppercase: boolean): string[] {
@@ -168,22 +201,24 @@ export function buildSymbolPaths(
 export function computeLockupLayout(
   project: ProjectDocument,
   overrideLockup?: LockupConfig,
+  symbolBBox?: BBox2D | null,
 ): ComputedLockupLayout {
   const lockup = overrideLockup ?? project.lockup;
   const ratio = LOCKUP_RATIO_PRESETS[lockup.ratioPreset] ?? LOCKUP_RATIO_PRESETS['1:1.618'];
   const frameW = ratio.width;
   const frameH = ratio.height;
-  const baseUnit = Math.min(frameW, frameH);
-  const symbolSize = Math.round(baseUnit * 0.34 * lockup.symbolScale);
-  const gap = lockup.gap;
+  const symAspect =
+    symbolBBox && symbolBBox.width > 0 && symbolBBox.height > 0
+      ? clampNumber(symbolBBox.width / symbolBBox.height, 0.2, 5.0)
+      : 1;
+
+  const assemblyPreset = inferAssemblyPresetFromLockup(lockup);
+  const presetDef = LOCKUP_ASSEMBLY_PRESETS[assemblyPreset];
+  const ratios = resolveLockupRatios(lockup);
+  const isHorizontal = lockup.placement === 'right' || lockup.placement === 'left';
 
   const hasName = lockup.brandName.text.trim().length > 0;
   const hasBaseline = lockup.showBaseline && lockup.baseline.text.trim().length > 0;
-  const nameSize = lockup.brandName.fontSize;
-  const baseSize = lockup.baseline.fontSize;
-  const nameLineHeight = Math.round(nameSize * (lockup.brandName.lineHeight ?? 1.08));
-  const baselineLineHeight = Math.round(baseSize * (lockup.baseline.lineHeight ?? 1.25));
-
   const nameLines = hasName
     ? splitDisplayLines(lockup.brandName.text, lockup.brandName.uppercase)
     : [];
@@ -191,84 +226,230 @@ export function computeLockupLayout(
     ? splitDisplayLines(lockup.baseline.text, lockup.baseline.uppercase)
     : [];
 
-  const maxNameLineW =
-    nameLines.length > 0
-      ? Math.max(
-          120,
-          ...nameLines.map(
-            (line) =>
-              line.length * nameSize * 0.62 +
-              Math.max(0, line.length - 1) * lockup.brandName.letterSpacing,
-          ),
-        )
-      : 0;
-  const maxBaseLineW =
-    baselineLines.length > 0
-      ? Math.max(
-          80,
-          ...baselineLines.map(
-            (line) =>
-              line.length * baseSize * 0.6 +
-              Math.max(0, line.length - 1) * lockup.baseline.letterSpacing,
-          ),
-        )
-      : 0;
-  const estimatedTextWidth = Math.max(120, maxNameLineW, maxBaseLineW);
+  const nameMetrics = measureLockupTextMetrics(nameLines, lockup.brandName);
+  const baseMetrics = measureLockupTextMetrics(baselineLines, lockup.baseline);
 
-  const nameBlockH = hasName ? nameSize + Math.max(0, nameLines.length - 1) * nameLineHeight : 0;
-  const baseBlockH = hasBaseline
-    ? baseSize + Math.max(0, baselineLines.length - 1) * baselineLineHeight
+  const nameLineHeightRatio = lockup.brandName.lineHeight ?? 1.06;
+  const baseLineHeightRatio = lockup.baseline.lineHeight ?? 1.25;
+  const baseNameSize = Math.max(12, lockup.brandName.fontSize || 88);
+  const baseTagSize = Math.max(8, lockup.baseline.fontSize || 20);
+  const brandTrackingEm = (lockup.brandName.letterSpacing || 0) / baseNameSize;
+  const baselineTrackingEm = (lockup.baseline.letterSpacing || 0) / baseTagSize;
+  const baselineToBrandRatio = baseTagSize / baseNameSize;
+  const baselineGapToBrandRatio = (lockup.baselineGap ?? 14) / baseNameSize;
+
+  let symbolWidth: number;
+  let symbolHeight: number;
+  let effectiveGap: number;
+  let effectiveBaselineGap: number;
+  let effectiveNameFontSize: number;
+  let effectiveNameLetterSpacing: number;
+  let effectiveNameCapHeight: number;
+  let effectiveBaselineFontSize: number;
+  let effectiveBaselineLetterSpacing: number;
+  let effectiveBaselineCapHeight: number;
+  let nameLineHeight: number;
+  let baselineLineHeight: number;
+  let effectiveNameWidth: number;
+  let effectiveBaseWidth: number;
+  let effectiveTextWidth: number;
+  let uniformScale = 1;
+
+  if (ratios.enabled) {
+    // 1. Build entire lockup in normalized units anchored to normIconH = 100
+    const normIconH = 100;
+    const normIconW = normIconH * symAspect;
+    const capRatio = nameMetrics.capHeightRatio;
+    const widthEm = nameMetrics.maxLineWidthEm;
+
+    const fontSizeFromCap = normIconH / Math.max(0.1, ratios.iconToCapHeight * capRatio);
+    const fontSizeFromWidth = normIconW / Math.max(0.05, ratios.iconToTextWidth * widthEm);
+
+    let normNameFontSize: number;
+    if (ratios.priority === 'capHeight') {
+      normNameFontSize = fontSizeFromCap;
+    } else if (ratios.priority === 'width') {
+      normNameFontSize = fontSizeFromWidth;
+    } else {
+      // Balanced harmonic mean: exact on standard names, naturally adaptive on very short/long names
+      const geometric = Math.sqrt(fontSizeFromCap * fontSizeFromWidth);
+      const minBalanced = fontSizeFromCap / 1.55;
+      const maxBalanced = fontSizeFromCap / 0.72;
+      normNameFontSize = clampNumber(geometric, minBalanced, maxBalanced);
+    }
+
+    const normCapH = normNameFontSize * capRatio;
+    const normNameLineH = normNameFontSize * nameLineHeightRatio;
+    const normNameW = hasName ? normNameFontSize * widthEm : 0;
+
+    const normBaseFontSize = hasName
+      ? normNameFontSize * baselineToBrandRatio
+      : normIconH / Math.max(0.1, ratios.iconToCapHeight * baseMetrics.capHeightRatio);
+    const normBaseCapH = normBaseFontSize * baseMetrics.capHeightRatio;
+    const normBaseLineH = normBaseFontSize * baseLineHeightRatio;
+    const normBaseW = hasBaseline ? normBaseFontSize * baseMetrics.maxLineWidthEm : 0;
+    const normBaselineGap = hasName ? normNameFontSize * baselineGapToBrandRatio : 0;
+
+    const normTextW = Math.max(normNameW, normBaseW, hasName || hasBaseline ? 24 : 0);
+    const normNameVisualH = hasName
+      ? normCapH + Math.max(0, nameLines.length - 1) * normNameLineH
+      : 0;
+    const normBaseVisualH = hasBaseline
+      ? normBaseCapH + Math.max(0, baselineLines.length - 1) * normBaseLineH
+      : 0;
+    const normTextVisualH =
+      hasName && hasBaseline
+        ? normNameVisualH + normBaselineGap + normBaseVisualH
+        : hasName
+          ? normNameVisualH
+          : hasBaseline
+            ? normBaseVisualH
+            : normCapH;
+
+    const normGap = normIconH * ratios.gapToIconHeight;
+    const normTotalW = isHorizontal
+      ? normIconW + (hasName || hasBaseline ? normGap + normTextW : 0)
+      : Math.max(normIconW, normTextW);
+    const normTotalH = isHorizontal
+      ? Math.max(normIconH, normTextVisualH)
+      : normIconH + (hasName || hasBaseline ? normGap + normTextVisualH : 0);
+
+    // 2. Compute ONE single uniform scale so EVERY proportion is strictly invariant across resizes & frames
+    const maxLockupW = frameW * (isHorizontal ? 0.64 : presetDef.safeMaxWidthFactor);
+    const maxLockupH = frameH * 0.62;
+    const maxIconH =
+      frameH *
+      (isHorizontal ? 0.26 : assemblyPreset === 'centered' ? 0.3 : 0.27);
+    const baseFitScale = Math.min(
+      maxLockupW / Math.max(1, normTotalW),
+      maxLockupH / Math.max(1, normTotalH),
+      maxIconH / Math.max(1, normIconH),
+    );
+    const userScale = clampNumber(
+      lockup.symbolScale || 1,
+      LOCKUP_RATIO_BOUNDS.globalScale.min,
+      LOCKUP_RATIO_BOUNDS.globalScale.max,
+    );
+    uniformScale = baseFitScale * userScale;
+
+    symbolHeight = normIconH * uniformScale;
+    symbolWidth = normIconW * uniformScale;
+    effectiveGap = normGap * uniformScale;
+    effectiveBaselineGap = normBaselineGap * uniformScale;
+    effectiveNameFontSize = normNameFontSize * uniformScale;
+    effectiveNameLetterSpacing = brandTrackingEm * effectiveNameFontSize;
+    effectiveNameCapHeight = normCapH * uniformScale;
+    effectiveBaselineFontSize = normBaseFontSize * uniformScale;
+    effectiveBaselineLetterSpacing = baselineTrackingEm * effectiveBaselineFontSize;
+    effectiveBaselineCapHeight = normBaseCapH * uniformScale;
+    nameLineHeight = normNameLineH * uniformScale;
+    baselineLineHeight = normBaseLineH * uniformScale;
+    effectiveNameWidth = normNameW * uniformScale;
+    effectiveBaseWidth = normBaseW * uniformScale;
+    effectiveTextWidth = normTextW * uniformScale;
+  } else {
+    // Manual uncoupled mode
+    const baseUnit = Math.min(frameW, frameH);
+    const boxSize = baseUnit * 0.34 * (lockup.symbolScale || 1);
+    if (symAspect >= 1) {
+      symbolWidth = boxSize;
+      symbolHeight = boxSize / symAspect;
+    } else {
+      symbolHeight = boxSize;
+      symbolWidth = boxSize * symAspect;
+    }
+    effectiveGap = lockup.gap;
+    effectiveBaselineGap = lockup.baselineGap;
+    effectiveNameFontSize = baseNameSize;
+    effectiveNameLetterSpacing = lockup.brandName.letterSpacing;
+    effectiveNameCapHeight = effectiveNameFontSize * nameMetrics.capHeightRatio;
+    effectiveBaselineFontSize = baseTagSize;
+    effectiveBaselineLetterSpacing = lockup.baseline.letterSpacing;
+    effectiveBaselineCapHeight = effectiveBaselineFontSize * baseMetrics.capHeightRatio;
+    nameLineHeight = effectiveNameFontSize * nameLineHeightRatio;
+    baselineLineHeight = effectiveBaselineFontSize * baseLineHeightRatio;
+    effectiveNameWidth = hasName ? effectiveNameFontSize * nameMetrics.maxLineWidthEm : 0;
+    effectiveBaseWidth = hasBaseline ? effectiveBaselineFontSize * baseMetrics.maxLineWidthEm : 0;
+    effectiveTextWidth = Math.max(80, effectiveNameWidth, effectiveBaseWidth);
+    uniformScale = 1;
+  }
+
+  const nameVisualH = hasName
+    ? effectiveNameCapHeight + Math.max(0, nameLines.length - 1) * nameLineHeight
     : 0;
-  const textBlockH =
+  const baseVisualH = hasBaseline
+    ? effectiveBaselineCapHeight + Math.max(0, baselineLines.length - 1) * baselineLineHeight
+    : 0;
+  const textVisualH =
     hasName && hasBaseline
-      ? nameBlockH + lockup.baselineGap + baseBlockH
+      ? nameVisualH + effectiveBaselineGap + baseVisualH
       : hasName
-        ? nameBlockH
+        ? nameVisualH
         : hasBaseline
-          ? baseBlockH
-          : nameSize;
+          ? baseVisualH
+          : effectiveNameCapHeight;
 
-  let symbolX = frameW / 2 - symbolSize / 2;
-  let symbolY = frameH / 2 - symbolSize / 2;
+  // Optical vertical compensation for lowercase / title-case in horizontal mode
+  const horizontalCaseShift =
+    hasName && !hasBaseline && nameLines.length === 1
+      ? nameMetrics.caseKind === 'lower'
+        ? -effectiveNameCapHeight * 0.1
+        : nameMetrics.caseKind === 'mixed'
+          ? -effectiveNameCapHeight * 0.04
+          : 0
+      : 0;
+
+  let symbolX = frameW / 2 - symbolWidth / 2;
+  let symbolY = frameH / 2 - symbolHeight / 2;
   let textAnchorX = frameW / 2;
   let nameY = frameH / 2;
   let svgTextAnchor: 'start' | 'middle' | 'end' = 'middle';
   let align: 'start' | 'center' | 'end' = 'center';
 
   if (lockup.placement === 'right') {
-    const totalW = symbolSize + gap + estimatedTextWidth;
+    const totalW = symbolWidth + (hasName || hasBaseline ? effectiveGap + effectiveTextWidth : 0);
     const startX = (frameW - totalW) / 2;
     symbolX = startX;
-    symbolY = frameH / 2 - symbolSize / 2;
-    textAnchorX = startX + symbolSize + gap;
-    nameY = frameH / 2 - textBlockH / 2 + (hasName ? nameSize * 0.82 : 0);
+    symbolY = frameH / 2 - symbolHeight / 2;
+    textAnchorX = startX + symbolWidth + effectiveGap;
+    nameY =
+      frameH / 2 -
+      textVisualH / 2 +
+      (hasName ? effectiveNameCapHeight : 0) +
+      horizontalCaseShift;
     svgTextAnchor = 'start';
     align = 'start';
   } else if (lockup.placement === 'left') {
-    const totalW = symbolSize + gap + estimatedTextWidth;
+    const totalW = symbolWidth + (hasName || hasBaseline ? effectiveGap + effectiveTextWidth : 0);
     const startX = (frameW - totalW) / 2;
-    symbolX = startX + estimatedTextWidth + gap;
-    symbolY = frameH / 2 - symbolSize / 2;
-    textAnchorX = startX + estimatedTextWidth;
-    nameY = frameH / 2 - textBlockH / 2 + (hasName ? nameSize * 0.82 : 0);
+    symbolX = startX + (hasName || hasBaseline ? effectiveTextWidth + effectiveGap : 0);
+    symbolY = frameH / 2 - symbolHeight / 2;
+    textAnchorX = startX + effectiveTextWidth;
+    nameY =
+      frameH / 2 -
+      textVisualH / 2 +
+      (hasName ? effectiveNameCapHeight : 0) +
+      horizontalCaseShift;
     svgTextAnchor = 'end';
     align = 'end';
   } else if (lockup.placement === 'bottom') {
-    const totalH = symbolSize + gap + textBlockH;
-    const startY = (frameH - totalH) / 2;
-    symbolX = frameW / 2 - symbolSize / 2;
+    const totalH = symbolHeight + (hasName || hasBaseline ? effectiveGap + textVisualH : 0);
+    const opticalLift = ratios.enabled ? presetDef.opticalVerticalLift * totalH : 0;
+    const startY = Math.max(44, (frameH - totalH) / 2 - opticalLift);
+    symbolX = frameW / 2 - symbolWidth / 2;
     symbolY = startY;
     textAnchorX = frameW / 2;
-    nameY = startY + symbolSize + gap + (hasName ? nameSize * 0.85 : 0);
+    nameY = startY + symbolHeight + effectiveGap + (hasName ? effectiveNameCapHeight : 0);
     svgTextAnchor = 'middle';
     align = 'center';
   } else {
-    const totalH = symbolSize + gap + textBlockH;
-    const startY = (frameH - totalH) / 2;
+    const totalH = symbolHeight + (hasName || hasBaseline ? effectiveGap + textVisualH : 0);
+    const opticalLift = ratios.enabled ? presetDef.opticalVerticalLift * totalH : 0;
+    const startY = Math.max(44, (frameH - totalH) / 2 - opticalLift);
     textAnchorX = frameW / 2;
-    nameY = startY + (hasName ? nameSize * 0.85 : 0);
-    symbolX = frameW / 2 - symbolSize / 2;
-    symbolY = startY + textBlockH + gap;
+    nameY = startY + (hasName ? effectiveNameCapHeight : 0);
+    symbolX = frameW / 2 - symbolWidth / 2;
+    symbolY = startY + textVisualH + effectiveGap;
     svgTextAnchor = 'middle';
     align = 'center';
   }
@@ -280,25 +461,89 @@ export function computeLockupLayout(
   const lastNameLineY = finalNameY + Math.max(0, nameLines.length - 1) * nameLineHeight;
   const baselineX = finalTextX + lockup.baselineOffsetX;
   const baselineY = hasName
-    ? lastNameLineY + lockup.baselineGap + baseSize + lockup.baselineOffsetY
-    : finalNameY + lockup.baselineGap + baseSize * 0.85 + lockup.baselineOffsetY;
+    ? lastNameLineY + effectiveBaselineGap + effectiveBaselineCapHeight + lockup.baselineOffsetY
+    : finalNameY + effectiveBaselineGap + effectiveBaselineCapHeight + lockup.baselineOffsetY;
+
+  // Compute full visual bounding box of the assembled lockup
+  let minX = finalSymbolX;
+  let minY = finalSymbolY;
+  let maxX = finalSymbolX + symbolWidth;
+  let maxY = finalSymbolY + symbolHeight;
+
+  if (hasName) {
+    const nLeft =
+      svgTextAnchor === 'start'
+        ? finalTextX
+        : svgTextAnchor === 'end'
+          ? finalTextX - effectiveNameWidth
+          : finalTextX - effectiveNameWidth / 2;
+    const nRight = nLeft + effectiveNameWidth;
+    const nTop = finalNameY - effectiveNameCapHeight;
+    const nBottom = lastNameLineY;
+    minX = Math.min(minX, nLeft);
+    maxX = Math.max(maxX, nRight);
+    minY = Math.min(minY, nTop);
+    maxY = Math.max(maxY, nBottom);
+  }
+  if (hasBaseline) {
+    const bLeft =
+      svgTextAnchor === 'start'
+        ? baselineX
+        : svgTextAnchor === 'end'
+          ? baselineX - effectiveBaseWidth
+          : baselineX - effectiveBaseWidth / 2;
+    const bRight = bLeft + effectiveBaseWidth;
+    const bTop = baselineY - effectiveBaselineCapHeight;
+    const bBottom = baselineY + Math.max(0, baselineLines.length - 1) * baselineLineHeight;
+    minX = Math.min(minX, bLeft);
+    maxX = Math.max(maxX, bRight);
+    minY = Math.min(minY, bTop);
+    maxY = Math.max(maxY, bBottom);
+  }
+
+  const refTextWidthForRatio = hasName ? effectiveNameWidth : effectiveTextWidth;
+  const refCapForRatio = hasName ? effectiveNameCapHeight : effectiveBaselineCapHeight;
 
   return {
     frameW,
     frameH,
     symbolX: roundN(finalSymbolX),
     symbolY: roundN(finalSymbolY),
-    symbolSize: roundN(symbolSize),
+    symbolWidth: roundN(symbolWidth),
+    symbolHeight: roundN(symbolHeight),
+    symbolSize: roundN(Math.max(symbolWidth, symbolHeight)),
+    effectiveGap: roundN(effectiveGap),
+    effectiveBaselineGap: roundN(effectiveBaselineGap),
+    effectiveNameFontSize: roundN(effectiveNameFontSize),
+    effectiveNameLetterSpacing: roundN(effectiveNameLetterSpacing),
+    effectiveNameCapHeight: roundN(effectiveNameCapHeight),
+    effectiveBaselineFontSize: roundN(effectiveBaselineFontSize),
+    effectiveBaselineLetterSpacing: roundN(effectiveBaselineLetterSpacing),
+    effectiveBaselineCapHeight: roundN(effectiveBaselineCapHeight),
+    effectiveTextWidth: roundN(effectiveTextWidth),
     textAnchorX: roundN(finalTextX),
     nameY: roundN(finalNameY),
     nameLines,
-    nameLineHeight,
+    nameLineHeight: roundN(nameLineHeight),
     baselineX: roundN(baselineX),
     baselineY: roundN(baselineY),
     baselineLines,
-    baselineLineHeight,
+    baselineLineHeight: roundN(baselineLineHeight),
     svgTextAnchor,
     align,
+    measuredRatios: {
+      iconToTextWidth: roundN(symbolWidth / Math.max(1, refTextWidthForRatio), 3),
+      iconToCapHeight: roundN(symbolHeight / Math.max(1, refCapForRatio), 3),
+      gapToIconHeight: roundN(effectiveGap / Math.max(1, symbolHeight), 3),
+    },
+    lockupBounds: {
+      x: roundN(minX),
+      y: roundN(minY),
+      width: roundN(maxX - minX),
+      height: roundN(maxY - minY),
+    },
+    uniformScale: roundN(uniformScale, 4),
+    proportionalEnabled: ratios.enabled,
   };
 }
 
@@ -359,50 +604,59 @@ export function resolveExportPackVariants(project: ProjectDocument): LockupVaria
   }
   const now = new Date().toISOString();
   const base = project.lockup;
+  const activePreset = inferAssemblyPresetFromLockup(base);
+  const activeName =
+    activePreset === 'centered'
+      ? 'Centrée'
+      : activePreset === 'stacked'
+        ? 'Verticale empilée'
+        : 'Horizontale';
   return [
     {
       id: 'pack-active',
-      name: base.placement === 'bottom' ? 'Empilé (Dessous)' : base.placement === 'left' ? 'Gauche' : base.placement === 'top' ? 'Dessus' : 'Horizontal (Droite)',
+      name: activeName,
       createdAt: now,
       config: JSON.parse(JSON.stringify(base)),
     },
-    ...(base.placement !== 'bottom'
+    ...(activePreset !== 'stacked'
       ? [
           {
             id: 'pack-stacked',
-            name: 'Empilé (Dessous)',
+            name: 'Verticale empilée',
             createdAt: now,
             config: {
               ...JSON.parse(JSON.stringify(base)),
-              placement: 'bottom' as const,
-              ratioPreset: '1:1' as const,
-              symbolOffsetX: 0,
-              symbolOffsetY: 0,
-              textOffsetX: 0,
-              textOffsetY: 0,
-              baselineOffsetX: 0,
-              baselineOffsetY: 0,
+              ...buildAssemblyPresetPatch('stacked'),
             },
           },
         ]
-      : [
+      : []),
+    ...(activePreset !== 'centered'
+      ? [
           {
-            id: 'pack-horizontal',
-            name: 'Horizontal (Droite)',
+            id: 'pack-centered',
+            name: 'Centrée',
             createdAt: now,
             config: {
               ...JSON.parse(JSON.stringify(base)),
-              placement: 'right' as const,
-              ratioPreset: '16:9' as const,
-              symbolOffsetX: 0,
-              symbolOffsetY: 0,
-              textOffsetX: 0,
-              textOffsetY: 0,
-              baselineOffsetX: 0,
-              baselineOffsetY: 0,
+              ...buildAssemblyPresetPatch('centered'),
             },
           },
-        ]),
+        ]
+      : []),
+    ...(activePreset !== 'horizontal'
+      ? [
+          {
+            id: 'pack-horizontal',
+            name: 'Horizontale',
+            createdAt: now,
+            config: {
+              ...JSON.parse(JSON.stringify(base)),
+              ...buildAssemblyPresetPatch('horizontal'),
+            },
+          },
+        ]
+      : []),
   ];
 }
 
@@ -522,12 +776,15 @@ ${anchorDots}
     return { svg, width: w, height: h };
   }
 
-  // 4. FULL LOCKUP (SYMBOL + BRAND NAME + BASELINE, WITH FULL MULTILINE SUPPORT)
-  const layout = computeLockupLayout(project, effectiveLockup);
+  // 4. FULL LOCKUP (SYMBOL + BRAND NAME + BASELINE, WITH PROPORTIONAL RATIOS & MULTILINE SUPPORT)
+  const layout = computeLockupLayout(project, effectiveLockup, bbox);
   const lockup = effectiveLockup;
-  const symScale = layout.symbolSize / Math.max(bbox.width, bbox.height, 1);
-  const symCenterOffsetX = (layout.symbolSize - bbox.width * symScale) / 2;
-  const symCenterOffsetY = (layout.symbolSize - bbox.height * symScale) / 2;
+  const symScale = Math.min(
+    layout.symbolWidth / Math.max(bbox.width, 1),
+    layout.symbolHeight / Math.max(bbox.height, 1),
+  );
+  const symCenterOffsetX = (layout.symbolWidth - bbox.width * symScale) / 2;
+  const symCenterOffsetY = (layout.symbolHeight - bbox.height * symScale) / 2;
 
   const symTransform = `translate(${roundN(layout.symbolX + symCenterOffsetX)} ${roundN(layout.symbolY + symCenterOffsetY)}) scale(${roundN(symScale, 4)}) translate(${roundN(-bbox.minX)} ${roundN(-bbox.minY)})`;
 
@@ -562,8 +819,8 @@ ${anchorDots}
               : textToSvgOutlinePath(
                   nameFont,
                   line,
-                  lockup.brandName.fontSize,
-                  lockup.brandName.letterSpacing,
+                  layout.effectiveNameFontSize,
+                  layout.effectiveNameLetterSpacing,
                   layout.textAnchorX,
                   layout.nameY + idx * layout.nameLineHeight,
                   layout.align,
@@ -584,8 +841,8 @@ ${anchorDots}
           layout.svgTextAnchor,
           lockup.brandName.fontFamily,
           lockup.brandName.fontWeight,
-          lockup.brandName.fontSize,
-          lockup.brandName.letterSpacing,
+          layout.effectiveNameFontSize,
+          layout.effectiveNameLetterSpacing,
           lockup.brandName.color,
         );
       }
@@ -600,8 +857,8 @@ ${anchorDots}
               : textToSvgOutlinePath(
                   baseFont,
                   line,
-                  lockup.baseline.fontSize,
-                  lockup.baseline.letterSpacing,
+                  layout.effectiveBaselineFontSize,
+                  layout.effectiveBaselineLetterSpacing,
                   layout.baselineX,
                   layout.baselineY + idx * layout.baselineLineHeight,
                   layout.align,
@@ -622,8 +879,8 @@ ${anchorDots}
           layout.svgTextAnchor,
           lockup.baseline.fontFamily,
           lockup.baseline.fontWeight,
-          lockup.baseline.fontSize,
-          lockup.baseline.letterSpacing,
+          layout.effectiveBaselineFontSize,
+          layout.effectiveBaselineLetterSpacing,
           lockup.baseline.color,
         );
       }
@@ -656,8 +913,8 @@ ${anchorDots}
         layout.svgTextAnchor,
         lockup.brandName.fontFamily,
         lockup.brandName.fontWeight,
-        lockup.brandName.fontSize,
-        lockup.brandName.letterSpacing,
+        layout.effectiveNameFontSize,
+        layout.effectiveNameLetterSpacing,
         lockup.brandName.color,
       );
     }
@@ -670,8 +927,8 @@ ${anchorDots}
         layout.svgTextAnchor,
         lockup.baseline.fontFamily,
         lockup.baseline.fontWeight,
-        lockup.baseline.fontSize,
-        lockup.baseline.letterSpacing,
+        layout.effectiveBaselineFontSize,
+        layout.effectiveBaselineLetterSpacing,
         lockup.baseline.color,
       );
     }

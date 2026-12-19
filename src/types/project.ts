@@ -144,6 +144,21 @@ export interface CustomGridPreset {
 
 export type LockupPlacement = 'right' | 'left' | 'bottom' | 'top';
 export type LockupRatioPreset = '1:1' | '1:1.618' | '3:2' | '2:1' | '4:3' | '16:9';
+export type LockupAssemblyPresetId = 'horizontal' | 'stacked' | 'centered';
+export type LockupRatioPriority = 'balanced' | 'capHeight' | 'width';
+
+export interface LockupProportionalRatios {
+  /** Lock icon, typography & spacing into a strict proportional system during resizing */
+  enabled: boolean;
+  /** Icon width divided by wordmark text width (e.g. 0.30 horizontal, 0.45 stacked, 0.62 centered) */
+  iconToTextWidth: number;
+  /** Icon height divided by wordmark cap height (e.g. 1.50 horizontal, 2.20 stacked, 3.00 centered) */
+  iconToCapHeight: number;
+  /** Icon-to-text spacing expressed as a proportion of icon height (e.g. 0.32, 0.30, 0.38) */
+  gapToIconHeight: number;
+  /** Active constraint mode when solving icon vs typography proportions */
+  priority: LockupRatioPriority;
+}
 
 export interface LockupTextStyle {
   text: string;
@@ -159,6 +174,10 @@ export interface LockupTextStyle {
 export interface LockupConfig {
   placement: LockupPlacement;
   ratioPreset: LockupRatioPreset;
+  /** Active professional lockup assembly preset */
+  assemblyPreset?: LockupAssemblyPresetId;
+  /** Adjustable proportional ratios between icon, typography and spacing */
+  ratios?: LockupProportionalRatios;
   symbolScale: number;
   gap: number;
   align: 'start' | 'center' | 'end';

@@ -5,6 +5,12 @@ import type {
   ProjectDocument,
 } from '@/types/project';
 import { createGridConfig, generateGridCurves, getPresetById } from '@/engine/grids';
+import {
+  createRatiosForAssemblyPreset,
+  inferAssemblyPresetFromLockup,
+  LOCKUP_ASSEMBLY_PRESETS,
+  resolveLockupRatios,
+} from '@/engine/lockupPresets';
 import { createDefaultPerspective } from '@/engine/perspective';
 import { buildPlanarGraph, hitTestFace } from '@/engine/planarBuilder';
 
@@ -20,9 +26,12 @@ export function makeId(prefix = 'id'): string {
 }
 
 export function createDefaultLockup(name = 'SOLARIS'): LockupConfig {
+  const preset = LOCKUP_ASSEMBLY_PRESETS.horizontal;
   return {
-    placement: 'right',
-    ratioPreset: '1:1.618',
+    placement: preset.placement,
+    ratioPreset: preset.defaultFrameRatio,
+    assemblyPreset: preset.id,
+    ratios: createRatiosForAssemblyPreset(preset.id),
     symbolScale: 1,
     gap: 56,
     align: 'start',
@@ -56,6 +65,26 @@ export function createDefaultLockup(name = 'SOLARIS'): LockupConfig {
       uppercase: true,
       color: '#7F828A',
     },
+  };
+}
+
+function normalizeLockupConfig(
+  fallback: LockupConfig,
+  rawLockup?: Partial<LockupConfig> | null,
+): LockupConfig {
+  if (!rawLockup) return fallback;
+  const merged: LockupConfig = {
+    ...fallback,
+    ...rawLockup,
+    brandName: { ...fallback.brandName, ...(rawLockup.brandName ?? {}) },
+    baseline: { ...fallback.baseline, ...(rawLockup.baseline ?? {}) },
+  };
+  const assemblyPreset = inferAssemblyPresetFromLockup(rawLockup);
+  const ratios = resolveLockupRatios({ ...rawLockup, assemblyPreset });
+  return {
+    ...merged,
+    assemblyPreset,
+    ratios,
   };
 }
 
@@ -93,23 +122,11 @@ export function normalizeProjectDocument(raw: Partial<ProjectDocument>): Project
               : createDefaultPerspective().corners,
         }
       : createDefaultPerspective(),
-    lockup: raw.lockup
-      ? {
-          ...base.lockup,
-          ...raw.lockup,
-          brandName: { ...base.lockup.brandName, ...(raw.lockup.brandName ?? {}) },
-          baseline: { ...base.lockup.baseline, ...(raw.lockup.baseline ?? {}) },
-        }
-      : base.lockup,
+    lockup: normalizeLockupConfig(base.lockup, raw.lockup),
     lockupVariants: Array.isArray(raw.lockupVariants)
       ? raw.lockupVariants.map((v: LockupVariant) => ({
           ...v,
-          config: {
-            ...base.lockup,
-            ...(v.config ?? {}),
-            brandName: { ...base.lockup.brandName, ...(v.config?.brandName ?? {}) },
-            baseline: { ...base.lockup.baseline, ...(v.config?.baseline ?? {}) },
-          },
+          config: normalizeLockupConfig(base.lockup, v.config),
         }))
       : [],
     activeLockupVariantId: raw.activeLockupVariantId ?? null,
