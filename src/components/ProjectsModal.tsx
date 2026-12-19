@@ -98,6 +98,7 @@ export function ProjectsModal({
 
   return (
     <div
+      data-modal-dialog="projects"
       className="fixed inset-0 z-50 bg-black/25 backdrop-blur-md flex items-center justify-center p-4"
       onClick={onClose}
     >

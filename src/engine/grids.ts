@@ -801,16 +801,29 @@ export function generateGridCurves(config: GridConfig): ConstructionCurve[] {
     const ux = Math.cos(angleRad) * edgeL;
     const uy = Math.sin(angleRad) * edgeL;
 
-    const addFace = (ox: number, oy: number, vx: number, vy: number, wx: number, wy: number) => {
+    const addFace = (
+      ox: number,
+      oy: number,
+      vx: number,
+      vy: number,
+      wx: number,
+      wy: number,
+      skipV0 = false,
+      skipW0 = false,
+    ) => {
       for (let i = 0; i <= n; i++) {
         const t = i / n;
-        addSeg(curves, ox + vx * t, oy + vy * t, ox + vx * t + wx, oy + vy * t + wy);
-        addSeg(curves, ox + wx * t, oy + wy * t, ox + wx * t + vx, oy + wy * t + vy);
+        if (!(skipV0 && i === 0)) {
+          addSeg(curves, ox + vx * t, oy + vy * t, ox + vx * t + wx, oy + vy * t + wy);
+        }
+        if (!(skipW0 && i === 0)) {
+          addSeg(curves, ox + wx * t, oy + wy * t, ox + wx * t + vx, oy + wy * t + vy);
+        }
       }
     };
-    addFace(cx, cy, -ux, -uy, ux, -uy);
-    addFace(cx, cy, -ux, -uy, 0, edgeL);
-    addFace(cx, cy, ux, -uy, 0, edgeL);
+    addFace(cx, cy, -ux, -uy, ux, -uy, false, false);
+    addFace(cx, cy, -ux, -uy, 0, edgeL, false, true);
+    addFace(cx, cy, ux, -uy, 0, edgeL, true, true);
   } else if (presetId === 'gold-fibonacci') {
     const phi = 1.61803398875;
     const rectW = size;
@@ -916,7 +929,8 @@ export function generateGridCurves(config: GridConfig): ConstructionCurve[] {
     addCircle(curves, cx - shift, cy, r);
     addCircle(curves, cx + shift, cy, r);
     if (p.circlesCount >= 3) {
-      addCircle(curves, cx, cy, half * 0.94);
+      // Exact outer tangent circle touching both vesica circles cleanly at (cx ± (r + shift), cy)
+      addCircle(curves, cx, cy, r + shift);
     }
     if (p.circlesCount >= 4) {
       addCircle(curves, cx, cy, shift);

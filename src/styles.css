@@ -61,6 +61,22 @@ body {
   color: var(--ink);
 }
 
+/* Lock Studio UI chrome against browser pinch/overscroll zoom while keeping panels scrollable */
+.studio-viewport-locked {
+  overscroll-behavior: none;
+  touch-action: none;
+}
+
+.studio-viewport-locked .overflow-y-auto {
+  touch-action: pan-y;
+  overscroll-behavior: contain;
+}
+
+.studio-viewport-locked .overflow-x-auto {
+  touch-action: pan-x;
+  overscroll-behavior: contain;
+}
+
 .num-tabular {
   font-variant-numeric: tabular-nums;
 }

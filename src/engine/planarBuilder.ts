@@ -254,6 +254,141 @@ function findGuaranteedInteriorPoint(
 }
 
 /**
+ * Merge collinear overlapping/touching segments and deduplicate identical/overlapping
+ * circular arcs & circles before computing intersections or drawing grid guides.
+ * Prevents double strokes, dark overdraws, and micro-slivers when symmetry, center axes,
+ * or adjacent faces share lines.
+ */
+export function deduplicateAndMergeCurves(rawCurves: ConstructionCurve[]): ConstructionCurve[] {
+  const segGroups: Array<{
+    ang: number;
+    ux: number;
+    uy: number;
+    nx: number;
+    ny: number;
+    rho: number;
+    intervals: Array<[number, number]>;
+  }> = [];
+
+  const fullCircles: Array<{ cx: number; cy: number; r: number }> = [];
+  const partialArcs: Array<{ cx: number; cy: number; r: number; startAngle: number; sweepAngle: number }> = [];
+
+  const ANG_TOL = (0.18 * Math.PI) / 180;
+  const DIST_TOL = 0.65;
+  const GAP_TOL = 0.65;
+
+  for (const c of rawCurves) {
+    if (c.kind === 'segment') {
+      const dx = c.x2 - c.x1;
+      const dy = c.y2 - c.y1;
+      const len = Math.hypot(dx, dy);
+      if (len < 1) continue;
+      let ang = Math.atan2(dy, dx) % Math.PI;
+      if (ang < 0) ang += Math.PI;
+      if (Math.abs(ang - Math.PI) < 1e-6) ang = 0;
+
+      const ux = Math.cos(ang);
+      const uy = Math.sin(ang);
+      const nx = -uy;
+      const ny = ux;
+      const rho = nx * (c.x1 + c.x2) * 0.5 + ny * (c.y1 + c.y2) * 0.5;
+      let t1 = ux * c.x1 + uy * c.y1;
+      let t2 = ux * c.x2 + uy * c.y2;
+      if (t1 > t2) [t1, t2] = [t2, t1];
+
+      let matched = false;
+      for (const grp of segGroups) {
+        let da = Math.abs(ang - grp.ang);
+        if (da > Math.PI * 0.5) da = Math.PI - da;
+        if (da > ANG_TOL) continue;
+        const d1 = Math.abs(grp.nx * c.x1 + grp.ny * c.y1 - grp.rho);
+        const d2 = Math.abs(grp.nx * c.x2 + grp.ny * c.y2 - grp.rho);
+        if (Math.max(d1, d2) <= DIST_TOL) {
+          let gt1 = grp.ux * c.x1 + grp.uy * c.y1;
+          let gt2 = grp.ux * c.x2 + grp.uy * c.y2;
+          if (gt1 > gt2) [gt1, gt2] = [gt2, gt1];
+          grp.intervals.push([gt1, gt2]);
+          matched = true;
+          break;
+        }
+      }
+      if (!matched) {
+        segGroups.push({ ang, ux, uy, nx, ny, rho, intervals: [[t1, t2]] });
+      }
+    } else {
+      if (c.r < 2 || c.sweepAngle < 1e-3) continue;
+      if (c.sweepAngle >= TAU - 1e-4) {
+        const dup = fullCircles.some(
+          (fc) => Math.hypot(fc.cx - c.cx, fc.cy - c.cy) <= DIST_TOL && Math.abs(fc.r - c.r) <= DIST_TOL,
+        );
+        if (!dup) {
+          fullCircles.push({ cx: c.cx, cy: c.cy, r: c.r });
+        }
+      } else {
+        partialArcs.push({
+          cx: c.cx,
+          cy: c.cy,
+          r: c.r,
+          startAngle: normAngle(c.startAngle),
+          sweepAngle: c.sweepAngle,
+        });
+      }
+    }
+  }
+
+  const out: ConstructionCurve[] = [];
+
+  for (const grp of segGroups) {
+    grp.intervals.sort((a, b) => a[0] - b[0]);
+    const merged: Array<[number, number]> = [[grp.intervals[0][0], grp.intervals[0][1]]];
+    for (let i = 1; i < grp.intervals.length; i++) {
+      const [a, b] = grp.intervals[i];
+      const last = merged[merged.length - 1];
+      if (a <= last[1] + GAP_TOL) {
+        if (b > last[1]) last[1] = b;
+      } else {
+        merged.push([a, b]);
+      }
+    }
+    for (const [t0, t1] of merged) {
+      if (t1 - t0 < 1) continue;
+      out.push({
+        kind: 'segment',
+        x1: grp.ux * t0 + grp.nx * grp.rho,
+        y1: grp.uy * t0 + grp.ny * grp.rho,
+        x2: grp.ux * t1 + grp.nx * grp.rho,
+        y2: grp.uy * t1 + grp.ny * grp.rho,
+      });
+    }
+  }
+
+  for (const fc of fullCircles) {
+    out.push({ kind: 'arc', cx: fc.cx, cy: fc.cy, r: fc.r, startAngle: 0, sweepAngle: TAU });
+  }
+
+  for (const pa of partialArcs) {
+    const coveredByFull = fullCircles.some(
+      (fc) => Math.hypot(fc.cx - pa.cx, fc.cy - pa.cy) <= DIST_TOL && Math.abs(fc.r - pa.r) <= DIST_TOL,
+    );
+    if (coveredByFull) continue;
+    const dupArc = out.some(
+      (existing) =>
+        existing.kind === 'arc' &&
+        existing.sweepAngle < TAU - 1e-4 &&
+        Math.hypot(existing.cx - pa.cx, existing.cy - pa.cy) <= DIST_TOL &&
+        Math.abs(existing.r - pa.r) <= DIST_TOL &&
+        Math.abs(normAngle(existing.startAngle - pa.startAngle)) < 0.01 &&
+        Math.abs(existing.sweepAngle - pa.sweepAngle) < 0.01,
+    );
+    if (!dupArc) {
+      out.push({ kind: 'arc', ...pa });
+    }
+  }
+
+  return out;
+}
+
+/**
  * Build a complete planar subdivision graph (DCEL) from analytical construction curves.
  * Supports exact straight segments, circular arcs, full circles, tangent intersections,
  * concentric rings / holes, and real Shape Builder region merging.
@@ -267,7 +402,7 @@ export function buildPlanarGraph(
   for (const c of primitiveCurves) {
     expandedPrimitives.push(...getSymmetricCurves(c, symmetry));
   }
-  const curves: ConstructionCurve[] = [...baseCurves, ...expandedPrimitives];
+  const curves: ConstructionCurve[] = deduplicateAndMergeCurves([...baseCurves, ...expandedPrimitives]);
   const bboxes = curves.map(curveBBox);
 
   // 1. Collect split parameters on every curve

@@ -7,6 +7,7 @@ import { buildSymbolGeometry, computeLockupLayout } from '@/engine/exportEngine'
 import { ensureGoogleFontLoaded } from '@/engine/googleFonts';
 import type { PlanarGraph } from '@/engine/planarBuilder';
 import { arcadeSynth } from '@/audio/arcadeSynth';
+import { useCanvasViewportZoom } from '@/hooks/useCanvasViewportZoom';
 import { Tooltip } from './Tooltip';
 
 export type LockupSelectableTarget = 'symbol' | 'brand' | 'baseline';
@@ -44,6 +45,8 @@ export function LockupCanvas({
   onUpdateLockup,
 }: LockupCanvasProps) {
   const t = TRANSLATIONS[language];
+  const containerRef = useRef<HTMLDivElement>(null);
+  const stageRef = useRef<HTMLDivElement>(null);
   const svgRef = useRef<SVGSVGElement>(null);
   const brandTextRef = useRef<SVGTextElement>(null);
   const baselineTextRef = useRef<SVGTextElement>(null);
@@ -52,8 +55,12 @@ export function LockupCanvas({
   const [snapGuideX, setSnapGuideX] = useState<number | null>(null);
   const [snapGuideY, setSnapGuideY] = useState<number | null>(null);
   const [selectionBox, setSelectionBox] = useState<SelectionBox | null>(null);
-  const [zoom, setZoom] = useState(1);
-  const [pan, setPan] = useState({ x: 0, y: 0 });
+  const { zoom, pan, setPan, zoomByFactor, resetView } = useCanvasViewportZoom({
+    containerRef,
+    stageRef,
+    minZoom: 0.35,
+    maxZoom: 6,
+  });
   const [spacePressed, setSpacePressed] = useState(false);
   const [isPanning, setIsPanning] = useState(false);
 
@@ -170,12 +177,6 @@ export function LockupCanvas({
     };
   }, [onSelectTarget, onUpdateLockup]);
 
-  const handleWheel = useCallback((e: React.WheelEvent) => {
-    e.preventDefault();
-    const factor = e.deltaY < 0 ? 1.1 : 0.91;
-    setZoom((z) => Math.max(0.45, Math.min(3.5, Number((z * factor).toFixed(3)))));
-  }, []);
-
   const handleContainerPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
     const target = e.target as HTMLElement | null;
     if (target?.closest('button, input, select, textarea, a')) return;
@@ -215,11 +216,6 @@ export function LockupCanvas({
       isPanningRef.current = false;
       setIsPanning(false);
     }
-  };
-
-  const resetView = () => {
-    setZoom(1);
-    setPan({ x: 0, y: 0 });
   };
 
   useEffect(() => {
@@ -410,17 +406,23 @@ export function LockupCanvas({
 
   return (
     <div
-      onWheel={handleWheel}
+      ref={containerRef}
       onPointerDown={handleContainerPointerDown}
       onPointerMove={handleContainerPointerMove}
       onPointerUp={handleContainerPointerUp}
       onPointerCancel={handleContainerPointerUp}
-      className={`relative flex-1 h-full overflow-hidden bg-[var(--canvas-bg)] flex flex-col items-center justify-center pt-16 pb-16 px-6 sm:px-14 transition-[padding] duration-200 select-none ${
-        inspectorOpen ? 'lg:pr-[332px]' : 'lg:pr-14'
-      } ${isPanning ? 'cursor-grabbing' : spacePressed ? 'cursor-grab' : ''}`}
+      className={`relative flex-1 h-full overflow-hidden bg-[var(--canvas-bg)] select-none touch-none ${
+        isPanning ? 'cursor-grabbing' : spacePressed ? 'cursor-grab' : ''
+      }`}
     >
       <div
-        className="relative z-10 w-full max-w-[860px] flex flex-col items-center"
+        ref={stageRef}
+        className={`w-full h-full flex flex-col items-center justify-center pt-16 pb-16 px-6 sm:px-14 transition-[padding] duration-200 ${
+          inspectorOpen ? 'lg:pr-[332px]' : 'lg:pr-14'
+        }`}
+      >
+      <div
+        className="relative z-10 w-full max-w-[860px] flex flex-col items-center will-change-transform"
         style={{
           transform: `translate(${pan.x}px, ${pan.y}px) scale(${zoom})`,
           transformOrigin: 'center center',
@@ -664,6 +666,7 @@ export function LockupCanvas({
           </p>
         )}
       </div>
+      </div>
 
       {/* Bottom-right floating controls: 1-click Magnetism toggle + Zoom pill */}
       <div
@@ -698,7 +701,7 @@ export function LockupCanvas({
           <Tooltip label={t.studio.zoomOut} placement="top">
             <button
               type="button"
-              onClick={() => setZoom((z) => Math.max(0.45, Number((z / 1.2).toFixed(2))))}
+              onClick={() => zoomByFactor(1 / 1.25)}
               aria-label={t.studio.zoomOut}
               className="btn-soft w-7 h-7 rounded-full flex items-center justify-center text-[var(--ink-muted)] hover:text-[var(--ink)] hover:bg-[var(--surface-subtle)] cursor-pointer"
             >
@@ -720,7 +723,7 @@ export function LockupCanvas({
           <Tooltip label={t.studio.zoomIn} placement="top">
             <button
               type="button"
-              onClick={() => setZoom((z) => Math.min(3.5, Number((z * 1.2).toFixed(2))))}
+              onClick={() => zoomByFactor(1.25)}
               aria-label={t.studio.zoomIn}
               className="btn-soft w-7 h-7 rounded-full flex items-center justify-center text-[var(--ink-muted)] hover:text-[var(--ink)] hover:bg-[var(--surface-subtle)] cursor-pointer"
             >

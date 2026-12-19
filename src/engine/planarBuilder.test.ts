@@ -9,6 +9,7 @@ import {
 import {
   buildPlanarGraph,
   buildUnifiedShapePath,
+  deduplicateAndMergeCurves,
   hitTestFace,
   mergeFacesSeamless,
   paintFacesPerCell,
@@ -184,5 +185,82 @@ describe('BINKSY SHAPE - Grids & Planar Shape Builder Engine', () => {
     expect(shapes.filter((s) => s.fill === '#141518').flatMap((s) => s.faceKeys).sort()).toEqual(
       [c2.key, c3.key].sort(),
     );
+  });
+
+  it('has zero doubled parallel segments, duplicate circles, or off-center concentric circles across all 146 grids', () => {
+    for (const preset of GRID_PRESETS) {
+      const cfg = createGridConfig(preset.id);
+      const graph = buildPlanarGraph(generateGridCurves(cfg));
+      const segs = graph.curves.filter((c) => c.kind === 'segment');
+      const arcs = graph.curves.filter((c) => c.kind === 'arc');
+
+      for (let i = 0; i < segs.length; i++) {
+        const a = segs[i];
+        if (a.kind !== 'segment') continue;
+        const adx = a.x2 - a.x1;
+        const ady = a.y2 - a.y1;
+        const al = Math.hypot(adx, ady);
+        const aAng = ((Math.atan2(ady, adx) % Math.PI) + Math.PI) % Math.PI;
+        for (let j = i + 1; j < segs.length; j++) {
+          const b = segs[j];
+          if (b.kind !== 'segment') continue;
+          const bdx = b.x2 - b.x1;
+          const bdy = b.y2 - b.y1;
+          const bl = Math.hypot(bdx, bdy);
+          const bAng = ((Math.atan2(bdy, bdx) % Math.PI) + Math.PI) % Math.PI;
+          let da = Math.abs(aAng - bAng);
+          if (da > Math.PI * 0.5) da = Math.PI - da;
+          if (da < (2.5 * Math.PI) / 180) {
+            const d1 = Math.abs((b.x1 - a.x1) * ady - (b.y1 - a.y1) * adx) / al;
+            const d2 = Math.abs((b.x2 - a.x1) * ady - (b.y2 - a.y1) * adx) / al;
+            const ux = adx / al;
+            const uy = ady / al;
+            const t2a = (b.x1 - a.x1) * ux + (b.y1 - a.y1) * uy;
+            const t2b = (b.x2 - a.x1) * ux + (b.y2 - a.y1) * uy;
+            const ov = Math.min(al, Math.max(t2a, t2b)) - Math.max(0, Math.min(t2a, t2b));
+            expect(
+              ov > 10 && Math.min(d1, d2) < 7.5 && (d1 + d2) * 0.5 < 7.5,
+              `Preset ${preset.id} has doubled segments (${i}, ${j}) separated by ${((d1 + d2) * 0.5).toFixed(2)}px`,
+            ).toBe(false);
+          }
+        }
+      }
+
+      for (let i = 0; i < arcs.length; i++) {
+        const a = arcs[i];
+        if (a.kind !== 'arc') continue;
+        for (let j = i + 1; j < arcs.length; j++) {
+          const b = arcs[j];
+          if (b.kind !== 'arc') continue;
+          const dc = Math.hypot(a.cx - b.cx, a.cy - b.cy);
+          const dr = Math.abs(a.r - b.r);
+          expect(
+            dc < 10 && dr < 10,
+            `Preset ${preset.id} has duplicate arcs/circles (${i}, ${j})`,
+          ).toBe(false);
+          expect(
+            dc > 0.3 && dc < 12,
+            `Preset ${preset.id} has off-center concentric circles (${i}, ${j}) shifted by ${dc.toFixed(2)}px`,
+          ).toBe(false);
+        }
+      }
+    }
+  });
+
+  it('deduplicates collinear overlapping segments and duplicate circles cleanly', () => {
+    const merged = deduplicateAndMergeCurves([
+      { kind: 'segment', x1: 120, y1: 500, x2: 600, y2: 500 },
+      { kind: 'segment', x1: 400, y1: 500.2, x2: 880, y2: 500.2 },
+      { kind: 'arc', cx: 500, cy: 500, r: 200, startAngle: 0, sweepAngle: Math.PI * 2 },
+      { kind: 'arc', cx: 500.1, cy: 499.9, r: 200.1, startAngle: 0, sweepAngle: Math.PI * 2 },
+    ]);
+    const segs = merged.filter((c) => c.kind === 'segment');
+    const arcs = merged.filter((c) => c.kind === 'arc');
+    expect(segs.length).toBe(1);
+    expect(arcs.length).toBe(1);
+    if (segs[0].kind === 'segment') {
+      expect(Math.round(Math.min(segs[0].x1, segs[0].x2))).toBe(120);
+      expect(Math.round(Math.max(segs[0].x1, segs[0].x2))).toBe(880);
+    }
   });
 });

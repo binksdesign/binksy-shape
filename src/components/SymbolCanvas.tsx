@@ -21,6 +21,7 @@ import {
 import { buildSymbolGeometry } from '@/engine/exportEngine';
 import { computeDestinationQuad, isPerspectiveActive } from '@/engine/perspective';
 import { makeId } from '@/storage/projectStore';
+import { useCanvasViewportZoom } from '@/hooks/useCanvasViewportZoom';
 import { Tooltip } from './Tooltip';
 
 interface SymbolCanvasProps {
@@ -54,10 +55,15 @@ export function SymbolCanvas({
 }: SymbolCanvasProps) {
   const t = TRANSLATIONS[language];
   const containerRef = useRef<HTMLDivElement>(null);
+  const stageRef = useRef<HTMLDivElement>(null);
   const svgRef = useRef<SVGSVGElement>(null);
 
-  const [zoom, setZoom] = useState(1);
-  const [pan, setPan] = useState({ x: 0, y: 0 });
+  const { zoom, pan, setPan, zoomByFactor, resetView } = useCanvasViewportZoom({
+    containerRef,
+    stageRef,
+    minZoom: 0.35,
+    maxZoom: 8,
+  });
   const [spacePressed, setSpacePressed] = useState(false);
   const [isPanning, setIsPanning] = useState(false);
   const [altPressed, setAltPressed] = useState(false);
@@ -216,12 +222,6 @@ export function SymbolCanvas({
     tool === 'drawLine' ||
     tool === 'drawRect' ||
     tool === 'drawPolygon';
-
-  const handleWheel = useCallback((e: React.WheelEvent) => {
-    e.preventDefault();
-    const factor = e.deltaY < 0 ? 1.1 : 0.91;
-    setZoom((z) => Math.max(0.45, Math.min(4.5, Number((z * factor).toFixed(3)))));
-  }, []);
 
   const beginPan = useCallback(
     (clientX: number, clientY: number, targetEl?: HTMLElement | SVGElement | null, pointerId?: number) => {
@@ -588,31 +588,36 @@ export function SymbolCanvas({
       ? 'cursor-grab'
       : '';
 
-  const resetView = () => {
-    setZoom(1);
-    setPan({ x: 0, y: 0 });
-  };
+  // Keep grid strokes and snap node dots crisp at high zoom levels (up to 800%)
+  const zoomStrokeScale = 1 / Math.pow(Math.max(1, zoom), 0.55);
+  const gridStrokeWidth = roundN((project.portfolioMode ? 1.3 : 1.4) * zoomStrokeScale, 2);
+  const snapDotRadius = roundN((project.portfolioMode || isDrawTool ? 3.2 : 1.8) * zoomStrokeScale, 2);
+  const snapDotStrokeWidth = roundN(1.2 * zoomStrokeScale, 2);
 
   return (
     <div
       ref={containerRef}
-      onWheel={handleWheel}
       onPointerDown={handleContainerPointerDown}
       onPointerMove={handleContainerPointerMove}
       onPointerUp={handleContainerPointerUp}
       onPointerCancel={handleContainerPointerUp}
-      className={`relative flex-1 h-full overflow-hidden bg-[var(--canvas-bg)] select-none ${containerCursorClass}`}
+      className={`relative flex-1 h-full overflow-hidden bg-[var(--canvas-bg)] select-none touch-none ${containerCursorClass}`}
     >
-      {/* Pure calm centered floating artboard — zero borders, zero background noise */}
+      {/* Untransformed centering stage (provides exact zoom-around-cursor origin) */}
       <div
+        ref={stageRef}
         className={`w-full h-full flex items-center justify-center pt-16 pb-16 px-6 sm:px-20 transition-[padding] duration-200 ${
           inspectorOpen ? 'lg:pr-[332px]' : 'lg:pr-20'
         }`}
-        style={{
-          transform: `translate(${pan.x}px, ${pan.y}px) scale(${zoom})`,
-          transformOrigin: 'center center',
-        }}
       >
+        {/* Only this inner canvas layer transforms — UI chrome is completely locked */}
+        <div
+          className="w-full h-full flex items-center justify-center will-change-transform"
+          style={{
+            transform: `translate(${pan.x}px, ${pan.y}px) scale(${zoom})`,
+            transformOrigin: 'center center',
+          }}
+        >
         <svg
           ref={svgRef}
           viewBox={`0 0 ${ARTBOARD_SIZE} ${ARTBOARD_SIZE}`}
@@ -696,7 +701,7 @@ export function SymbolCanvas({
                   fill="none"
                   stroke={project.portfolioMode ? 'var(--ink)' : 'var(--grid-stroke)'}
                   strokeOpacity={tool === 'perspective' ? 0.12 : project.portfolioMode ? 0.3 : 1}
-                  strokeWidth={project.portfolioMode ? 1.3 : 1.4}
+                  strokeWidth={gridStrokeWidth}
                 />
               ))}
             </g>
@@ -738,11 +743,11 @@ export function SymbolCanvas({
                     key={idx}
                     cx={n.x}
                     cy={n.y}
-                    r={project.portfolioMode || isDrawTool ? 3.2 : 1.8}
+                    r={snapDotRadius}
                     fill="var(--surface)"
                     stroke={project.portfolioMode || isDrawTool ? '#EA581D' : 'var(--ink-muted)'}
                     strokeOpacity={project.portfolioMode || isDrawTool ? 0.85 : 0.38}
-                    strokeWidth="1.2"
+                    strokeWidth={snapDotStrokeWidth}
                   />
                 ))}
               </g>
@@ -943,6 +948,7 @@ export function SymbolCanvas({
             </g>
           )}
         </svg>
+        </div>
       </div>
 
       {/* Whisper-quiet empty hint (no border, no box, disappears as soon as you draw) */}
@@ -980,7 +986,7 @@ export function SymbolCanvas({
         <Tooltip label={t.studio.zoomOut} placement="top">
           <button
             type="button"
-            onClick={() => setZoom((z) => Math.max(0.45, Number((z / 1.2).toFixed(2))))}
+            onClick={() => zoomByFactor(1 / 1.25)}
             aria-label={t.studio.zoomOut}
             className="btn-soft w-7 h-7 rounded-full flex items-center justify-center text-[var(--ink-muted)] hover:text-[var(--ink)] hover:bg-[var(--surface-subtle)] cursor-pointer"
           >
@@ -1002,7 +1008,7 @@ export function SymbolCanvas({
         <Tooltip label={t.studio.zoomIn} placement="top">
           <button
             type="button"
-            onClick={() => setZoom((z) => Math.min(4.5, Number((z * 1.2).toFixed(2))))}
+            onClick={() => zoomByFactor(1.25)}
             aria-label={t.studio.zoomIn}
             className="btn-soft w-7 h-7 rounded-full flex items-center justify-center text-[var(--ink-muted)] hover:text-[var(--ink)] hover:bg-[var(--surface-subtle)] cursor-pointer"
           >

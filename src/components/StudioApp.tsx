@@ -64,6 +64,7 @@ import {
   generateGridCurves,
   generateSurpriseGrid,
   getActiveGridParams,
+  getPresetById,
   getPresetThumbnailPath,
   getSubSeriesForFamily,
   GRID_FAMILIES,
@@ -300,6 +301,7 @@ export function StudioApp({
   const [prefsOpen, setPrefsOpen] = useState(false);
   const [variantsOpen, setVariantsOpen] = useState(false);
   const [gridSettingsOpen, setGridSettingsOpen] = useState(false);
+  const [gridSettingsAnchorY, setGridSettingsAnchorY] = useState<number>(148);
 
   const [projectsOpen, setProjectsOpen] = useState(false);
   const [exportOpen, setExportOpen] = useState(false);
@@ -365,7 +367,8 @@ export function StudioApp({
     setDrawMenuOpen(false);
     setPrefsOpen(false);
     setVariantsOpen(false);
-  }, [stage, inspectorTab]);
+    setGridSettingsOpen(false);
+  }, [stage, inspectorTab, inspectorOpen]);
 
   // Auto-store Variant 1 when entering Lockup mode so every adjustment is visibly stored in a variant
   useEffect(() => {
@@ -517,6 +520,7 @@ export function StudioApp({
         setDrawMenuOpen(false);
         setPrefsOpen(false);
         setVariantsOpen(false);
+        setGridSettingsOpen(false);
         return;
       }
       if (
@@ -690,6 +694,53 @@ export function StudioApp({
     },
     [commitChange],
   );
+
+  const computeClampedSettingsTop = useCallback((rawY?: number) => {
+    if (typeof window === 'undefined') return 148;
+    const minTop = 76;
+    const maxTop = Math.max(minTop, window.innerHeight - 360);
+    const target = rawY !== undefined ? rawY - 24 : 148;
+    return Math.round(Math.max(minTop, Math.min(maxTop, target)));
+  }, []);
+
+  const handleOpenGridSettingsForPreset = useCallback(
+    (presetId: string, anchorClientY?: number) => {
+      arcadeSynth.playClick();
+      setFamilyMenuOpen(false);
+      setDrawMenuOpen(false);
+      setPrefsOpen(false);
+      setVariantsOpen(false);
+      setInspectorOpen(true);
+      setInspectorTab('grid');
+      if (anchorClientY !== undefined) {
+        setGridSettingsAnchorY(computeClampedSettingsTop(anchorClientY));
+      } else {
+        setGridSettingsAnchorY(computeClampedSettingsTop());
+      }
+      if (presetId !== activeProject.grid.presetId) {
+        handleSelectPreset(presetId);
+        setGridSettingsOpen(true);
+      } else {
+        setGridSettingsOpen((o) => !o);
+      }
+    },
+    [activeProject.grid.presetId, computeClampedSettingsTop, handleSelectPreset],
+  );
+
+  const handleResetGridParams = useCallback(() => {
+    const preset = getPresetById(activeProject.grid.presetId);
+    arcadeSynth.playClick();
+    commitChange(
+      (prev) => ({
+        ...prev,
+        grid: {
+          ...prev.grid,
+          params: { ...preset.defaults },
+        },
+      }),
+      false,
+    );
+  }, [activeProject.grid.presetId, commitChange]);
 
   const handleLoadCustomGrid = (custom: CustomGridPreset) => {
     arcadeSynth.playGridSwap();
@@ -1256,6 +1307,19 @@ export function StudioApp({
 
   const activeDrawSub = drawSubTools.find((d) => d.id === tool);
   const perspEnabled = isPerspectiveActive(activeProject.perspective);
+  const activeGridPreset = useMemo(
+    () => getPresetById(activeProject.grid.presetId),
+    [activeProject.grid.presetId],
+  );
+  const activeGridSupportedSet = useMemo(
+    () => new Set<GridParamKey>(activeGridPreset.supportedParams),
+    [activeGridPreset],
+  );
+  const hasModifiedGridParams = useMemo(() => {
+    const cur = activeProject.grid.params;
+    const def = activeGridPreset.defaults;
+    return activeGridPreset.supportedParams.some((k) => cur[k] !== def[k]);
+  }, [activeGridPreset, activeProject.grid.params]);
 
   const renderGridSlider = (
     key: GridParamKey,
@@ -1268,7 +1332,7 @@ export function StudioApp({
     const enabled = activeGridParams.has(key);
     const value = activeProject.grid.params[key] as number;
     const inner = (
-      <div className={enabled ? '' : 'opacity-30 cursor-not-allowed'}>
+      <div className={enabled ? '' : 'opacity-35 cursor-not-allowed'}>
         <div className="flex justify-between text-[12px] mb-1.5">
           <span className="text-[var(--ink-muted)]">{label}</span>
           <span className="num-tabular font-medium text-[var(--ink)]">
@@ -1297,10 +1361,10 @@ export function StudioApp({
     return <div key={key}>{inner}</div>;
   };
 
-  const anyPopoverOpen = familyMenuOpen || drawMenuOpen || prefsOpen || variantsOpen;
+  const anyPopoverOpen = familyMenuOpen || drawMenuOpen || prefsOpen || variantsOpen || gridSettingsOpen;
 
   return (
-    <div className="relative h-[100dvh] w-full bg-[var(--bg)] text-[var(--ink)] overflow-hidden select-none">
+    <div className="studio-viewport-locked relative h-[100dvh] w-full bg-[var(--bg)] text-[var(--ink)] overflow-hidden select-none">
       {/* Click-away backdrop for floating popovers */}
       {anyPopoverOpen && (
         <div
@@ -1311,6 +1375,7 @@ export function StudioApp({
             setDrawMenuOpen(false);
             setPrefsOpen(false);
             setVariantsOpen(false);
+            setGridSettingsOpen(false);
           }}
         />
       )}
@@ -2349,16 +2414,29 @@ export function StudioApp({
                                 <Star size={11} weight={isFav ? 'fill' : 'regular'} />
                               </button>
 
-                              {preset.isParametric && (
-                                <span
-                                  title={language === 'fr' ? 'Grille modulable' : 'Parametric grid'}
-                                  className={`pointer-events-none absolute top-1.5 left-1.5 w-4 h-4 flex items-center justify-center ${
-                                    isActive ? 'text-[var(--surface)]/60' : 'text-[var(--ink-muted)]/70'
-                                  }`}
-                                >
-                                  <SlidersHorizontal size={10} />
-                                </span>
-                              )}
+                              <button
+                                type="button"
+                                data-grid-settings-btn={preset.id}
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  const rect = e.currentTarget.getBoundingClientRect();
+                                  handleOpenGridSettingsForPreset(preset.id, rect.top);
+                                }}
+                                title={language === 'fr' ? 'Réglages de la grille' : 'Grid settings'}
+                                aria-label={language === 'fr' ? 'Réglages de la grille' : 'Grid settings'}
+                                aria-expanded={isActive && gridSettingsOpen}
+                                className={`absolute top-1.5 left-1.5 w-5.5 h-5.5 rounded-full flex items-center justify-center transition-all cursor-pointer z-10 ${
+                                  isActive && gridSettingsOpen
+                                    ? 'opacity-100 bg-[var(--accent)] text-white shadow-xs'
+                                    : isActive
+                                      ? 'opacity-90 bg-white/15 text-[var(--surface)] hover:bg-white/25'
+                                      : preset.isParametric
+                                        ? 'opacity-65 group-hover:opacity-100 text-[var(--ink-muted)] hover:text-[var(--ink)] hover:bg-[var(--surface)]'
+                                        : 'opacity-0 group-hover:opacity-100 text-[var(--ink-muted)] hover:text-[var(--ink)] hover:bg-[var(--surface)]'
+                                }`}
+                              >
+                                <SlidersHorizontal size={11} weight="regular" />
+                              </button>
 
                               <button
                                 type="button"
@@ -2470,79 +2548,6 @@ export function StudioApp({
                         )}
                       </div>
                     )}
-
-                    {/* Collapsible Grid Settings (keeps the screen calm until you want to tweak parameters!) */}
-                    <div className="pt-1">
-                      <button
-                        type="button"
-                        onClick={() => {
-                          arcadeSynth.playClick();
-                          setGridSettingsOpen((o) => !o);
-                        }}
-                        className="w-full h-8 px-2 rounded-full flex items-center justify-between text-[12.5px] font-medium text-[var(--ink-muted)] hover:text-[var(--ink)] hover:bg-[var(--surface-subtle)] cursor-pointer"
-                      >
-                        <span>{language === 'fr' ? 'Réglages de la grille' : 'Grid settings'}</span>
-                        <CaretDown
-                          size={13}
-                          weight="regular"
-                          className={`transition-transform ${gridSettingsOpen ? 'rotate-180' : ''}`}
-                        />
-                      </button>
-
-                      {gridSettingsOpen && (
-                        <div className="mt-2.5 px-1 space-y-3">
-                          {renderGridSlider('density', t.studio.panels.density, 2, 10, 1, (v) => String(v))}
-                          {renderGridSlider('circlesCount', t.studio.panels.circles, 1, 7, 1, (v) => String(v))}
-                          {renderGridSlider('angle', t.studio.panels.angle, 15, 75, 5, (v) => `${v}°`)}
-                          {renderGridSlider('aspectRatio', t.studio.panels.proportion, 0.62, 1.08, 0.02, (v) => v.toFixed(2))}
-                          {renderGridSlider('rotation', t.studio.panels.rotation, 0, 180, 15, (v) => `${v}°`)}
-                          {renderGridSlider('scale', t.studio.panels.scale, 0.65, 1.15, 0.05, (v) => `${Math.round(v * 100)}%`)}
-
-                          <div className="pt-1 space-y-2">
-                            {(
-                              [
-                                { key: 'includeDiagonals', label: t.studio.panels.diagonals },
-                                { key: 'includeCircles', label: t.studio.panels.guideCircles },
-                                { key: 'includeCenterAxes', label: t.studio.panels.centerAxes },
-                              ] as const
-                            ).map((item) => {
-                              const enabled = activeGridParams.has(item.key);
-                              const on = activeProject.grid.params[item.key];
-                              const row = (
-                                <div
-                                  className={`flex items-center justify-between gap-2 ${
-                                    enabled ? '' : 'opacity-35 cursor-not-allowed'
-                                  }`}
-                                >
-                                  <span className="text-[12px] text-[var(--ink-muted)]">{item.label}</span>
-                                  <CalmSwitch
-                                    checked={enabled && on}
-                                    disabled={!enabled}
-                                    ariaLabel={item.label}
-                                    onChange={() => {
-                                      arcadeSynth.playClick();
-                                      handleUpdateGridParam(item.key, !on);
-                                    }}
-                                  />
-                                </div>
-                              );
-                              return !enabled ? (
-                                <Tooltip
-                                  key={item.key}
-                                  label={t.studio.panels.notApplicable}
-                                  placement="left"
-                                  className="block w-full"
-                                >
-                                  {row}
-                                </Tooltip>
-                              ) : (
-                                <div key={item.key}>{row}</div>
-                              );
-                            })}
-                          </div>
-                        </div>
-                      )}
-                    </div>
                   </>
                 )}
 
@@ -3689,6 +3694,134 @@ export function StudioApp({
         </aside>
       )}
 
+      {/* FLOATING GRID SETTINGS WINDOW (opens cleanly to the LEFT of the right inspector panel) */}
+      {inspectorOpen && stage === 'symbol' && inspectorTab === 'grid' && gridSettingsOpen && (
+        <div
+          role="dialog"
+          aria-label={language === 'fr' ? 'Réglages de la grille' : 'Grid settings'}
+          data-grid-settings-popover="true"
+          style={{ top: `${gridSettingsAnchorY}px` }}
+          className="fixed z-40 right-4 lg:right-[332px] w-[264px] max-w-[calc(100vw-32px)] max-h-[calc(100dvh-96px)] overflow-y-auto rounded-[22px] surface-float p-4 space-y-3.5"
+        >
+          <div className="flex items-center justify-between gap-2">
+            <div className="flex items-center gap-2 min-w-0">
+              <div className="w-8 h-8 rounded-[10px] bg-[var(--surface-subtle)] text-[var(--ink)] flex items-center justify-center shrink-0">
+                <svg viewBox="0 0 1000 1000" className="w-6 h-6" aria-hidden="true">
+                  <path
+                    d={getPresetThumbnailPath(activeGridPreset.id)}
+                    fill="none"
+                    stroke="currentColor"
+                    strokeWidth={activeGridPreset.curveCount > 55 ? 8 : 12}
+                  />
+                </svg>
+              </div>
+              <div className="min-w-0">
+                <p className="text-[12.5px] font-medium text-[var(--ink)] leading-tight truncate">
+                  {language === 'fr' ? activeGridPreset.nameFr : activeGridPreset.nameEn}
+                </p>
+                <p className="text-[10.5px] text-[var(--ink-muted)] leading-tight mt-0.5">
+                  {language === 'fr' ? 'Réglages de la grille' : 'Grid settings'}
+                </p>
+              </div>
+            </div>
+
+            <div className="flex items-center gap-1 shrink-0">
+              {hasModifiedGridParams && (
+                <Tooltip label={language === 'fr' ? 'Réinitialiser' : 'Reset'} placement="top">
+                  <button
+                    type="button"
+                    onClick={handleResetGridParams}
+                    aria-label={language === 'fr' ? 'Réinitialiser' : 'Reset'}
+                    className="btn-soft w-7 h-7 rounded-full bg-[var(--surface-subtle)] hover:bg-[var(--surface-hover)] text-[var(--ink-muted)] hover:text-[var(--ink)] flex items-center justify-center cursor-pointer"
+                  >
+                    <ArrowCounterClockwise size={13} weight="regular" />
+                  </button>
+                </Tooltip>
+              )}
+              <button
+                type="button"
+                onClick={() => {
+                  arcadeSynth.playClick();
+                  setGridSettingsOpen(false);
+                }}
+                aria-label={language === 'fr' ? 'Fermer' : 'Close'}
+                className="btn-soft w-7 h-7 rounded-full bg-[var(--surface-subtle)] hover:bg-[var(--surface-hover)] text-[var(--ink-muted)] hover:text-[var(--ink)] flex items-center justify-center cursor-pointer"
+              >
+                <X size={13} weight="regular" />
+              </button>
+            </div>
+          </div>
+
+          <div className="space-y-3 pt-0.5">
+            {activeGridSupportedSet.has('density') &&
+              renderGridSlider('density', t.studio.panels.density, 2, 10, 1, (v) => String(v))}
+            {activeGridSupportedSet.has('angle') &&
+              renderGridSlider('angle', t.studio.panels.angle, 15, 75, 5, (v) => `${v}°`)}
+            {activeGridSupportedSet.has('aspectRatio') &&
+              renderGridSlider('aspectRatio', t.studio.panels.proportion, 0.62, 1.08, 0.02, (v) => v.toFixed(2))}
+            {activeGridSupportedSet.has('circlesCount') &&
+              !activeGridSupportedSet.has('includeCircles') &&
+              renderGridSlider('circlesCount', t.studio.panels.circles, 1, 7, 1, (v) => String(v))}
+            {activeGridSupportedSet.has('rotation') &&
+              renderGridSlider('rotation', t.studio.panels.rotation, 0, 180, 15, (v) => `${v}°`)}
+            {activeGridSupportedSet.has('scale') &&
+              renderGridSlider('scale', t.studio.panels.scale, 0.65, 1.15, 0.05, (v) => `${Math.round(v * 100)}%`)}
+
+            {(activeGridSupportedSet.has('includeDiagonals') ||
+              activeGridSupportedSet.has('includeCircles') ||
+              activeGridSupportedSet.has('includeCenterAxes')) && (
+              <div className="pt-1.5 border-t border-[var(--hairline)] space-y-2.5">
+                {activeGridSupportedSet.has('includeDiagonals') && (
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-[12px] text-[var(--ink-muted)]">{t.studio.panels.diagonals}</span>
+                    <CalmSwitch
+                      checked={activeProject.grid.params.includeDiagonals}
+                      ariaLabel={t.studio.panels.diagonals}
+                      onChange={() => {
+                        arcadeSynth.playClick();
+                        handleUpdateGridParam('includeDiagonals', !activeProject.grid.params.includeDiagonals);
+                      }}
+                    />
+                  </div>
+                )}
+
+                {activeGridSupportedSet.has('includeCircles') && (
+                  <>
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-[12px] text-[var(--ink-muted)]">{t.studio.panels.guideCircles}</span>
+                      <CalmSwitch
+                        checked={activeProject.grid.params.includeCircles}
+                        ariaLabel={t.studio.panels.guideCircles}
+                        onChange={() => {
+                          arcadeSynth.playClick();
+                          handleUpdateGridParam('includeCircles', !activeProject.grid.params.includeCircles);
+                        }}
+                      />
+                    </div>
+                    {activeGridSupportedSet.has('circlesCount') &&
+                      renderGridSlider('circlesCount', t.studio.panels.circles, 1, 7, 1, (v) => String(v))}
+                  </>
+                )}
+
+                {activeGridSupportedSet.has('includeCenterAxes') && (
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-[12px] text-[var(--ink-muted)]">{t.studio.panels.centerAxes}</span>
+                    <CalmSwitch
+                      checked={activeProject.grid.params.includeCenterAxes}
+                      ariaLabel={t.studio.panels.centerAxes}
+                      onChange={() => {
+                        arcadeSynth.playClick();
+                        handleUpdateGridParam('includeCenterAxes', !activeProject.grid.params.includeCenterAxes);
+                      }}
+                    />
+                  </div>
+                )}
+              </div>
+            )}
+          </div>
+        </div>
+      )}
+
       {/* Modals */}
       <ProjectsModal
         open={projectsOpen}
@@ -3743,6 +3876,7 @@ export function StudioApp({
         onToggleFavoritesOnly={() => setFavoritesOnly((v) => !v)}
         onToggleFavorite={toggleFavoriteGrid}
         onSelectPreset={handleSelectPreset}
+        onOpenGridSettings={(presetId) => handleOpenGridSettingsForPreset(presetId)}
         onSurprise={handleSurpriseFiltered}
         onClose={() => setGridGalleryOpen(false)}
       />

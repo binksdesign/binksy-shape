@@ -42,6 +42,7 @@ interface GridGalleryModalProps {
   onToggleFavoritesOnly: () => void;
   onToggleFavorite: (presetId: string) => void;
   onSelectPreset: (presetId: string) => void;
+  onOpenGridSettings?: (presetId: string) => void;
   onSurprise: () => void;
   onClose: () => void;
 }
@@ -66,6 +67,7 @@ export function GridGalleryModal({
   onToggleFavoritesOnly,
   onToggleFavorite,
   onSelectPreset,
+  onOpenGridSettings,
   onSurprise,
   onClose,
 }: GridGalleryModalProps) {
@@ -96,6 +98,7 @@ export function GridGalleryModal({
 
   return (
     <div
+      data-modal-dialog="grid-gallery"
       className="fixed inset-0 z-50 flex items-center justify-center p-4 sm:p-6 bg-black/35 backdrop-blur-md"
       onMouseDown={(e) => {
         if (e.target === e.currentTarget) onClose();
@@ -394,15 +397,27 @@ export function GridGalleryModal({
                       <Star size={13} weight={isFav ? 'fill' : 'regular'} />
                     </button>
 
-                    {preset.isParametric && (
-                      <span
-                        title={isFr ? 'Grille modulable (densité / réglages)' : 'Parametric grid'}
-                        className={`absolute top-2.5 left-2.5 w-5 h-5 rounded-full flex items-center justify-center ${
-                          isActive ? 'text-[var(--surface)]/65' : 'text-[var(--ink-muted)]/75'
+                    {onOpenGridSettings && (
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          arcadeSynth.playClick();
+                          onOpenGridSettings(preset.id);
+                          onClose();
+                        }}
+                        title={isFr ? 'Réglages de la grille' : 'Grid settings'}
+                        aria-label={isFr ? 'Réglages de la grille' : 'Grid settings'}
+                        className={`absolute top-2.5 left-2.5 w-6 h-6 rounded-full flex items-center justify-center transition-all cursor-pointer ${
+                          isActive
+                            ? 'opacity-90 bg-white/15 text-[var(--surface)] hover:bg-white/25'
+                            : preset.isParametric
+                              ? 'opacity-75 group-hover:opacity-100 text-[var(--ink-muted)] hover:text-[var(--ink)] hover:bg-[var(--surface)]'
+                              : 'opacity-0 group-hover:opacity-100 text-[var(--ink-muted)] hover:text-[var(--ink)] hover:bg-[var(--surface)]'
                         }`}
                       >
-                        <SlidersHorizontal size={11} />
-                      </span>
+                        <SlidersHorizontal size={12} weight="regular" />
+                      </button>
                     )}
 
                     <button
